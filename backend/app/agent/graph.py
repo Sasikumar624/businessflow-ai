@@ -1,9 +1,12 @@
 """Build the deterministic prepare/plan/validate onboarding graph."""
 
+import hashlib
+import json
 from collections.abc import Awaitable, Callable
 from typing import Literal
 from uuid import UUID
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import ValidationError
@@ -29,11 +32,12 @@ def build_planning_graph(
     expected_mode: Literal["live", "replay"],
     duplicate_email_lookup: DuplicateEmailLookup,
     planner: PlanOperation,
+    checkpointer: BaseCheckpointSaver[str] | None = None,
 ) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:
     """Create one in-process graph bound to trusted lookup/planner dependencies.
 
-    The graph intentionally has no checkpointer yet: persistent PostgreSQL checkpoint
-    setup belongs to D3.2. It terminates before any approval or business write.
+    It terminates before any approval or business write. A persistent saver is passed
+    by the run service after its schema has been initialized.
     """
 
     async def prepare(state: AgentState) -> dict[str, object]:
@@ -42,6 +46,13 @@ def build_planning_graph(
             "failure_stage": None,
             "failure_code": None,
         }
+        try:
+            UUID(state["run_id"])
+            UUID(state["session_id"])
+        except ValueError:
+            return _failed("prepare", "state_invalid")
+        if state["plan_version"] < 1:
+            return _failed("prepare", "state_invalid")
         if state["scope_id"] != str(expected_scope_id):
             return _failed("prepare", "scope_mismatch")
         try:
@@ -134,7 +145,17 @@ def build_planning_graph(
             validate_plan_semantics(request, proposed_plan)
         except (PlannerError, ValidationError):
             return _failed("validate", "plan_invalid")
-        return {"status": "WAITING_APPROVAL", "failure_stage": None, "failure_code": None}
+        return {
+            "status": "WAITING_APPROVAL",
+            "plan_hash": canonical_plan_hash(
+                run_id=state["run_id"],
+                plan_version=state["plan_version"],
+                normalized_request=request.model_dump(mode="json"),
+                plan=proposed_plan.model_dump(mode="json"),
+            ),
+            "failure_stage": None,
+            "failure_code": None,
+        }
 
     def route_after_prepare(state: AgentState) -> Literal["plan", "end"]:
         return "plan" if state["status"] == "PLANNING" else "end"
@@ -150,7 +171,30 @@ def build_planning_graph(
     builder.add_conditional_edges("prepare", route_after_prepare, {"plan": "plan", "end": END})
     builder.add_conditional_edges("plan", route_after_plan, {"validate": "validate", "end": END})
     builder.add_edge("validate", END)
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer)
+
+
+def canonical_plan_hash(
+    *,
+    run_id: str,
+    plan_version: int,
+    normalized_request: dict[str, object],
+    plan: dict[str, object],
+) -> str:
+    """Hash the run, version, consent-bound request and ordered proposed plan."""
+    canonical_value = {
+        "run_id": run_id,
+        "plan_version": plan_version,
+        "normalized_request": normalized_request,
+        "plan": plan,
+    }
+    canonical_json = json.dumps(
+        canonical_value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
 
 
 def _failed(stage: Literal["prepare", "plan", "validate"], code: str) -> dict[str, object]:

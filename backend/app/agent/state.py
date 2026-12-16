@@ -25,6 +25,7 @@ class AgentState(TypedDict):
     plan_version: int
     normalized_request: NotRequired[dict[str, object] | None]
     plan: NotRequired[dict[str, object] | None]
+    plan_hash: NotRequired[str | None]
     missing_fields: NotRequired[list[str]]
     clarification_code: NotRequired[str | None]
     mode: NotRequired[Literal["live", "replay"] | None]

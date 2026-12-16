@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 3
-- Next ticket: D3.2 (not started)
+- Next ticket: D3.3 (not started)
 - Overall status: IN_PROGRESS
 - Last verified commit: none
 
@@ -10,7 +10,7 @@
 |---|---|---|
 | 1 | VERIFIED | D1.1–D1.5 verified. Groq synthetic structured output passed; static export, local memory budget, and current Render/Neon free-tier feasibility were checked. |
 | 2 | VERIFIED | D2.1–D2.4 and Day 2 exit gate verified. Synthetic live plan passed semantic validation with ordered expected actions. |
-| 3 | IN_PROGRESS | D3.1 verified: typed prepare/plan/validate graph and safe pre-execution routing pass backend quality checks. PostgreSQL checkpoint persistence remains for D3.2. |
+| 3 | IN_PROGRESS | D3.1 and D3.2 verified. PostgreSQL checkpoint setup and state restoration pass in the isolated test database; correction/replan and ownership protection remain for D3.3. |
 | 4 | NOT_STARTED | |
 | 5 | NOT_STARTED | |
 | 6 | NOT_STARTED | |
@@ -32,6 +32,17 @@
 - Initial check findings: the first graph test attempt failed because its test-only normalized request omitted the required `requested_actions`; the fixture was corrected and all tests passed. Repository-wide Ruff format scanning (`ruff format --check .`) could not read runner-owned temporary directories; the scoped required source/test paths passed. Ruff lint passed with access-denied scan warnings when run against `.`; the scoped lint command passed without warnings.
 - Decisions / limitations: the graph is currently compiled without a checkpointer and is not yet wired to an HTTP run route. Plan/checkpoint persistence, restart recovery, and ownership checks before checkpoint access belong to D3.2/D3.3. Run state transitions exist in the serializable graph result; durable plan metadata is not claimed. No schema migration or business-row write occurred.
 - Next action: D3.1 is verified. D3.2 is next; initialize the PostgreSQL checkpointer and prove state restoration across a process restart.
+
+## Ticket log — D3.2
+
+- Status: VERIFIED
+- Objective: initialize the supported async PostgreSQL checkpointer and persist stable run/thread state, plan hash and planner metadata.
+- Files changed: `backend/pyproject.toml`, `backend/app/agent/checkpoints.py`, `backend/app/agent/graph.py`, `backend/app/agent/state.py`, `backend/tests/test_agent_checkpoints.py`, `scripts/checkpoint_setup.py`, `docs/decisions.md`, `docs/sprint.md`
+- Implemented: pinned `langgraph-checkpoint-postgres==3.3.0` and its required `psycopg-pool==3.3.4`; added async saver lifecycle and safe SQLAlchemy-to-psycopg URL conversion preserving SSL options; graph compile accepts a saver; invocation binds the UUID run ID as the stable `thread_id`. The validation node stores a canonical SHA-256 digest binding run ID, plan version, normalized consent-bearing request and ordered plan. The setup script requires explicit `--target local` or `--target test`; local target validation remains loopback-only and test target must be isolated.
+- Commands actually run: from repository root, `backend/.venv/Scripts/python.exe scripts/checkpoint_setup.py --target test` (passed; run twice to confirm repeatable setup). From `backend`: `python -m ruff check app migrations run_api.py tests ..\\scripts\\checkpoint_setup.py` (passed); `python -m ruff format --check app migrations run_api.py tests ..\\scripts\\checkpoint_setup.py` (51 files passed); `python -m mypy app run_api.py ..\\scripts\\checkpoint_setup.py` (35 source files passed); `python -m pytest -q -p no:cacheprovider` (34 passed, one FastAPI telemetry deprecation warning); `python -m compileall -q app ..\\scripts\\checkpoint_setup.py` (passed). From repository root: `git -c safe.directory=E:/businessflow-ai diff --check` (passed).
+- Results: PostgreSQL integration test initialized the library-owned schema, invoked a synthetic replay graph at plan version 4, closed the saver and exited its event loop, opened a new saver in a new event loop, and restored the same thread, plan, hash, mode, model and prompt version. The test then deleted only its unique synthetic thread. The setup command also completed against `businessflow_ai_test`; no production/local business rows were modified.
+- Limitations: the restart check uses separate event loops and saver instances, not a separately launched API process. The graph is not yet connected to an HTTP run route. D3.3 owns correction/replan and checkpoint access authorization. No live model call or business-table write occurred.
+- Next action: D3.2 is verified. D3.3 is next; implement correction/replan and ownership protection, keeping execution disabled.
 
 - Ticket ID: D1.1
 - Status: VERIFIED
