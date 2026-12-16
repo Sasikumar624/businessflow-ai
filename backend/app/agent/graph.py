@@ -1,0 +1,158 @@
+"""Build the deterministic prepare/plan/validate onboarding graph."""
+
+from collections.abc import Awaitable, Callable
+from typing import Literal
+from uuid import UUID
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.agent.state import AgentState
+from app.llm.base import ProviderResult
+from app.llm.errors import PlannerError
+from app.schemas.planning import NormalizedRequest, OnboardingInput
+from app.services.policy import (
+    DuplicateEmailLookup,
+    assess_onboarding_request,
+    parse_natural_language_request,
+    validate_plan_semantics,
+)
+
+PlanOperation = Callable[[NormalizedRequest], Awaitable[ProviderResult]]
+
+
+def build_planning_graph(
+    *,
+    expected_scope_id: UUID,
+    expected_mode: Literal["live", "replay"],
+    duplicate_email_lookup: DuplicateEmailLookup,
+    planner: PlanOperation,
+) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:
+    """Create one in-process graph bound to trusted lookup/planner dependencies.
+
+    The graph intentionally has no checkpointer yet: persistent PostgreSQL checkpoint
+    setup belongs to D3.2. It terminates before any approval or business write.
+    """
+
+    async def prepare(state: AgentState) -> dict[str, object]:
+        state_update: dict[str, object] = {
+            "status": "PLANNING",
+            "failure_stage": None,
+            "failure_code": None,
+        }
+        if state["scope_id"] != str(expected_scope_id):
+            return _failed("prepare", "scope_mismatch")
+        try:
+            intake = OnboardingInput.model_validate(state["onboarding_input"])
+        except ValidationError:
+            return _failed("prepare", "input_invalid")
+
+        if intake.request_text:
+            try:
+                extracted = parse_natural_language_request(
+                    intake.request_text,
+                    consent_confirmed=intake.consent_confirmed,
+                    requested_actions=intake.requested_actions,
+                )
+            except ValueError:
+                return _failed("prepare", "input_invalid")
+            conflicts = [
+                field
+                for field in ("company_name", "contact_name", "contact_email")
+                if getattr(intake, field) is not None
+                and getattr(extracted, field) is not None
+                and getattr(intake, field) != getattr(extracted, field)
+            ]
+            if conflicts:
+                return {
+                    **state_update,
+                    "status": "NEEDS_INPUT",
+                    "missing_fields": conflicts,
+                    "clarification_code": "conflicting_input",
+                }
+            intake = intake.model_copy(
+                update={
+                    field: getattr(intake, field) or getattr(extracted, field)
+                    for field in ("company_name", "contact_name", "contact_email")
+                }
+            )
+
+        try:
+            assessment = await assess_onboarding_request(
+                intake,
+                scope_id=expected_scope_id,
+                duplicate_email_lookup=duplicate_email_lookup,
+            )
+        except SQLAlchemyError:
+            return _failed("prepare", "duplicate_lookup_unavailable")
+        if assessment.status == "NEEDS_INPUT":
+            return {
+                **state_update,
+                "status": "NEEDS_INPUT",
+                "missing_fields": list(assessment.missing_fields),
+                "clarification_code": assessment.reason,
+            }
+        assert assessment.normalized_request is not None
+        return {
+            **state_update,
+            "normalized_request": assessment.normalized_request.model_dump(mode="json"),
+            "missing_fields": [],
+            "clarification_code": None,
+        }
+
+    async def plan(state: AgentState) -> dict[str, object]:
+        try:
+            request = NormalizedRequest.model_validate(state["normalized_request"])
+            result = await planner(request)
+        except PlannerError as error:
+            return _failed("plan", error.code)
+        except ValidationError:
+            return _failed("plan", "normalized_request_invalid")
+        except SQLAlchemyError:
+            return _failed("plan", "planner_dependency_unavailable")
+        if result.mode != expected_mode:
+            return _failed("plan", "planner_mode_mismatch")
+        return {
+            "status": "PLANNING",
+            "plan": result.plan.model_dump(mode="json"),
+            "mode": result.mode,
+            "model": result.model,
+            "prompt_version": result.prompt_version,
+            "fixture_id": result.fixture_id,
+            "failure_stage": None,
+            "failure_code": None,
+        }
+
+    def validate(state: AgentState) -> dict[str, object]:
+        try:
+            request = NormalizedRequest.model_validate(state["normalized_request"])
+            from app.schemas.planning import ProposedPlan
+
+            proposed_plan = ProposedPlan.model_validate(state["plan"])
+            validate_plan_semantics(request, proposed_plan)
+        except (PlannerError, ValidationError):
+            return _failed("validate", "plan_invalid")
+        return {"status": "WAITING_APPROVAL", "failure_stage": None, "failure_code": None}
+
+    def route_after_prepare(state: AgentState) -> Literal["plan", "end"]:
+        return "plan" if state["status"] == "PLANNING" else "end"
+
+    def route_after_plan(state: AgentState) -> Literal["validate", "end"]:
+        return "validate" if state["status"] == "PLANNING" else "end"
+
+    builder = StateGraph(AgentState)
+    builder.add_node("prepare", prepare)
+    builder.add_node("plan", plan)
+    builder.add_node("validate", validate)
+    builder.add_edge(START, "prepare")
+    builder.add_conditional_edges("prepare", route_after_prepare, {"plan": "plan", "end": END})
+    builder.add_conditional_edges("plan", route_after_plan, {"validate": "validate", "end": END})
+    builder.add_edge("validate", END)
+    return builder.compile()
+
+
+def _failed(stage: Literal["prepare", "plan", "validate"], code: str) -> dict[str, object]:
+    """Return a stable, sanitized failure transition for a graph node."""
+    return {"status": "FAILED", "failure_stage": stage, "failure_code": code}

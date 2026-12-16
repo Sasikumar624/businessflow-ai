@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 3
-- Next ticket: D3.1 (not started)
+- Next ticket: D3.2 (not started)
 - Overall status: IN_PROGRESS
 - Last verified commit: none
 
@@ -10,7 +10,7 @@
 |---|---|---|
 | 1 | VERIFIED | D1.1–D1.5 verified. Groq synthetic structured output passed; static export, local memory budget, and current Render/Neon free-tier feasibility were checked. |
 | 2 | VERIFIED | D2.1–D2.4 and Day 2 exit gate verified. Synthetic live plan passed semantic validation with ordered expected actions. |
-| 3 | NOT_STARTED | D3.1 is next. |
+| 3 | IN_PROGRESS | D3.1 verified: typed prepare/plan/validate graph and safe pre-execution routing pass backend quality checks. PostgreSQL checkpoint persistence remains for D3.2. |
 | 4 | NOT_STARTED | |
 | 5 | NOT_STARTED | |
 | 6 | NOT_STARTED | |
@@ -20,6 +20,18 @@
 | 10 | NOT_STARTED | |
 
 ## Ticket log
+
+## Ticket log — D3.1
+
+- Status: VERIFIED
+- Objective: define serializable graph state, prepare/plan/validate nodes, and safe routing before any approval or business execution.
+- Files changed: `backend/pyproject.toml`, `backend/app/agent/__init__.py`, `backend/app/agent/state.py`, `backend/app/agent/graph.py`, `backend/tests/test_agent_graph.py`, `docs/decisions.md`, `docs/sprint.md`
+- Implemented: pinned LangGraph 1.3.3; serializable state carries trusted run/session/scope identifiers, onboarding input, normalized request, plan version, safe planner metadata and stable failure/clarification details. The graph checks expected scope, performs explicit natural-language field extraction and consent/completeness/duplicate assessment, calls an injected planner, verifies server-selected live/replay mode, then applies the existing semantic validator. Conditional routes terminate in `NEEDS_INPUT` or `FAILED`, or stop at `WAITING_APPROVAL`. No graph node executes tools or writes business tables.
+- Commands actually run from `backend`: `python -m ruff check app migrations run_api.py tests` (passed); `python -m ruff format --check app migrations run_api.py tests` (48 files passed); `python -m mypy app` (32 source files passed); `python -m pytest -q -p no:cacheprovider` (32 passed, one FastAPI telemetry deprecation warning); `python -m compileall -q app` (passed). From repository root: `git -c safe.directory=E:/businessflow-ai diff --check` (passed).
+- Results: focused graph suite passed (7 tests); complete backend suite passed (32 tests). Coverage includes valid replay stopping at approval, natural-language extraction, missing consent, duplicate email, planner error, cross-scope denial and provider mode mismatch. These graph tests use synthetic fixtures and injected callbacks; no live LLM request was made.
+- Initial check findings: the first graph test attempt failed because its test-only normalized request omitted the required `requested_actions`; the fixture was corrected and all tests passed. Repository-wide Ruff format scanning (`ruff format --check .`) could not read runner-owned temporary directories; the scoped required source/test paths passed. Ruff lint passed with access-denied scan warnings when run against `.`; the scoped lint command passed without warnings.
+- Decisions / limitations: the graph is currently compiled without a checkpointer and is not yet wired to an HTTP run route. Plan/checkpoint persistence, restart recovery, and ownership checks before checkpoint access belong to D3.2/D3.3. Run state transitions exist in the serializable graph result; durable plan metadata is not claimed. No schema migration or business-row write occurred.
+- Next action: D3.1 is verified. D3.2 is next; initialize the PostgreSQL checkpointer and prove state restoration across a process restart.
 
 - Ticket ID: D1.1
 - Status: VERIFIED

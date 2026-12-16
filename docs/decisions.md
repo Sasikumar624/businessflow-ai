@@ -68,3 +68,9 @@ This file records observed facts and decisions. A public documentation page does
 - Quota: PostgreSQL upserts reserve one attempt across session/hour, global/day and global/minute buckets in a single transaction. Each attempt reserves 2,048 tokens; caps are 5/session/hour, 40/day, 8,000 reserved tokens/minute and 200,000 reserved tokens/day. The migration is additive and applied to local/test DBs. Counters retain failed attempts to prevent retries from bypassing the budget.
 - Usage rows record mode/model/prompt version, latency, reported token counts, status and a stable error code; input text, credentials and provider error text are excluded.
 - Sources: [Groq SDK releases](https://github.com/groq/groq-python/releases) and [Groq structured outputs](https://console.groq.com/docs/structured-outputs), checked 2026-12-16.
+
+## D3.1 — 2026-12-16
+
+- LangGraph: pinned `langgraph==1.3.3` after verifying the PyPI release page and installing it into the project-local `backend/.venv`. PyPI lists Python >=3.11, including Python 3.12 support. Source: https://pypi.org/project/langgraph/ (checked 2026-12-16).
+- The first graph is built with `StateGraph` and has explicit `prepare`, `plan`, and `validate` nodes. It compiles without a checkpointer in this ticket; PostgreSQL saver setup, plan persistence and process-restart restoration are D3.2 acceptance work.
+- Planner operation, expected mode, expected scope and duplicate lookup are server-injected. The model/provider never chooses mode or tools. This graph has no execution node and stops at a planning boundary; no LLM request or business-table write was made.
