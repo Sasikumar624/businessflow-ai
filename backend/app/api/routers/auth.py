@@ -4,7 +4,7 @@ import secrets
 import time
 from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal, cast
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Request, Response, status
@@ -88,7 +88,7 @@ def session_response(session: UserSession, raw_token: str) -> AuthResponse:
     return AuthResponse(
         session_id=session.id,
         role=session.role,  # type: ignore[arg-type]
-        mode="replay",
+        mode=cast(Literal["replay", "live"], session.mode),
         expires_at=session.expires_at,
         is_demo=is_demo,
         simulated_approval=is_demo,
@@ -136,7 +136,7 @@ async def login(
         user_id=user.id,
         role=user.role,
         scope_id=uuid4(),
-        mode="replay",
+        mode=get_settings().llm_mode,
         expires_at=now + timedelta(seconds=SESSION_TTL_SECONDS),
     )
     db.add(user_session)
@@ -183,19 +183,25 @@ async def current_session(auth: CurrentAuth, response: Response) -> MeResponse:
     return MeResponse(
         session_id=auth.session.id,
         role=auth.role,  # type: ignore[arg-type]
-        mode="replay",
+        mode=cast(Literal["replay", "live"], auth.session.mode),
         expires_at=auth.session.expires_at,
         is_demo=is_demo,
         simulated_approval=is_demo,
         csrf_token=csrf_token_for_session(auth.raw_token),
         can_create_runs=True,
         can_approve=is_demo or auth.role == "approver",
-        can_use_live=False,
+        can_use_live=(
+            auth.role in {"operator", "approver"}
+            and auth.session.mode == "live"
+            and get_settings().llm_live_enabled
+        ),
     )
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(request: Request, response: Response, auth: CurrentAuth, db: DbSession) -> Response:
+async def logout(
+    request: Request, response: Response, auth: CurrentAuth, db: DbSession
+) -> Response:
     """Revoke the current server-side session after CSRF and origin checks."""
     require_csrf(request, auth)
     auth.session.revoked_at = datetime.now(UTC)

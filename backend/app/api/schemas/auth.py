@@ -26,7 +26,7 @@ class AuthResponse(BaseModel):
 
     session_id: UUID
     role: Literal["operator", "approver", "demo"]
-    mode: Literal["replay"]
+    mode: Literal["replay", "live"]
     expires_at: datetime
     is_demo: bool
     simulated_approval: bool
@@ -38,4 +38,4 @@ class MeResponse(AuthResponse):
 
     can_create_runs: bool
     can_approve: bool
-    can_use_live: Literal[False] = False
+    can_use_live: bool

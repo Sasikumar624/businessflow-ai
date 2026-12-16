@@ -1,16 +1,16 @@
 # BusinessFlow AI — Sprint Progress
 
 - Baseline: `businessai-agent.md` v1.4
-- Active day: 1
-- Next ticket: D2.1 (not started)
+- Active day: 3
+- Next ticket: D3.1 (not started)
 - Overall status: IN_PROGRESS
 - Last verified commit: none
 
 | Day | Status | Evidence / blocker |
 |---|---|---|
 | 1 | VERIFIED | D1.1–D1.5 verified. Groq synthetic structured output passed; static export, local memory budget, and current Render/Neon free-tier feasibility were checked. |
-| 2 | NOT_STARTED | |
-| 3 | NOT_STARTED | |
+| 2 | VERIFIED | D2.1–D2.4 and Day 2 exit gate verified. Synthetic live plan passed semantic validation with ordered expected actions. |
+| 3 | NOT_STARTED | D3.1 is next. |
 | 4 | NOT_STARTED | |
 | 5 | NOT_STARTED | |
 | 6 | NOT_STARTED | |
@@ -71,3 +71,41 @@
 - Fit decision: the public free tiers are suitable for a low-traffic synthetic demo with a static Next.js frontend, a small Render FastAPI service, and Neon Postgres. Render cold starts, constrained CPU, external-call traffic limits, and plan/account eligibility remain deployment risks; no service was deployed and no billing settings were changed.
 - Sources checked 2026-12-11: [Render free services](https://render.com/docs/free), [Render compute plans](https://render.com/docs/compute-plans), [Neon pricing](https://neon.com/pricing), [Neon Free plan update](https://neon.com/blog/neon-free-plan-1-gb-per-project), and [Next.js static exports](https://nextjs.org/docs/app/guides/static-exports).
 - Next action: Day 1 is verified. D2.1 is the next roadmap ticket and has not started.
+
+## Ticket log — D2.1
+
+- Status: VERIFIED
+- Files changed: `backend/app/schemas/planning.py`, `backend/app/services/policy.py`, `backend/tests/test_planning_schemas.py`, `backend/app/api/routers/auth.py`, `backend/app/cli.py`, `backend/app/core/config.py`, `backend/app/db/models.py`, `backend/app/db/session.py`, `backend/app/services/runs.py`, `backend/migrations/versions/0002_auth_sessions.py`, `backend/tests/test_auth.py`, `docs/sprint.md`
+- Implemented: strict bounded onboarding and normalized request contracts; discriminated allowlisted plan steps with strict tool-specific arguments; explicit consent/data completeness assessment; lowercase email normalization and server-scope duplicate lookup injection. No customer, CRM, or outbox writes are performed.
+- Commands actually run from `backend`: focused Ruff check/format, mypy, and planning tests passed (4 tests); formatted the eight files previously identified by Ruff; full `python -m ruff check .` passed (Ruff emitted access-denied scan warnings for temporary directories); full `python -m ruff format --check .` passed (29 files already formatted); full `python -m mypy app` passed (21 source files); full `python -m pytest -q -p no:cacheprovider` passed (9 tests, with two dependency deprecation warnings). From repository root: `git -c safe.directory=E:/businessflow-ai diff --check` passed.
+- Limitations: the current persistence schema has no customer table, so duplicate detection is provided as an injected, scope-aware read-only lookup for a later repository adapter. Email validation uses a conservative ASCII format check and lowercase canonicalization without adding an unverified package dependency. No live LLM call or database side effect was made.
+- Next action: D2.1 is verified. D2.2 is the next ticket and remains unstarted.
+
+## Ticket log — D2.2
+
+- Status: VERIFIED
+- Files changed: `backend/pyproject.toml`, `.env.example`, `backend/app/core/config.py`, `backend/app/api/routers/auth.py`, `backend/app/api/schemas/auth.py`, `backend/app/db/models.py`, `backend/app/db/session.py`, `backend/app/llm/`, `backend/app/prompts/planner_v1.md`, `backend/app/services/llm_quota.py`, `backend/app/services/planning.py`, `backend/migrations/versions/0003_llm_quota_usage.py`, `backend/tests/test_groq_provider.py`, `backend/tests/test_llm_quota.py`, `backend/tests/test_llm_settings.py`, `docs/decisions.md`, `docs/sprint.md`
+- Implemented: versioned prompt; strict Groq JSON Schema adapter with Pydantic revalidation, 30-second SDK timeout, no SDK retries, fixed server model, and token/latency metadata; server-configured private live mode with replay default and demo replay-only; one in-flight live request per process; atomic PostgreSQL per-session/hour and global day/minute request/token reservations; sanitized attempt usage rows. No model-supplied tools or SQL execution exists, and no business writes are performed. Groq key remains server-side in ignored `.env` only.
+- Dependency: pinned `groq==1.7.0`, installed in `backend/.venv`; official release page lists v1.7.0: https://github.com/groq/groq-python/releases. Groq structured-output request shape follows the official docs: https://console.groq.com/docs/structured-outputs.
+- Database: migration `0003_llm_quota_usage` applied to the explicitly configured local and isolated test databases; local `alembic current` returned `0003_llm_quota_usage (head)`.
+- Commands actually run from `backend`: `python -m ruff check app migrations tests` passed; `python -m ruff format --check app migrations tests` passed (39 files); `python -m mypy app` passed (27 source files); `python -m pytest -q -p no:cacheprovider` passed (14 tests, two dependency deprecation warnings). The new quota integration test exercised the session limit and transactional rollback against the isolated PostgreSQL test database. No live provider request was made; the fake-SDK tests verified request schema, model selection, output validation and usage parsing.
+- Limitations: live inference remains disabled by default (`LLM_MODE=replay`, `LLM_LIVE_ENABLED=false`). Turning it on requires an authorized private session and both explicit server settings plus the server key. No frontend mode selector or planning API route is added in this ticket. Usage metadata stores the selected fixed model and sanitized outcomes, never prompts, request text or SDK errors.
+- Next action: D2.2 is verified. D2.3 is next and remains unstarted.
+
+## Ticket log — D2.3
+
+- Status: VERIFIED
+- Files changed: `backend/app/llm/base.py`, `backend/app/llm/errors.py`, `backend/app/llm/groq.py`, `backend/app/llm/replay.py`, `backend/app/fixtures/__init__.py`, `backend/app/fixtures/acme_onboarding.json`, `backend/app/fixtures/northstar_onboarding.json`, `backend/app/services/planning.py`, `backend/pyproject.toml`, `backend/tests/test_groq_provider.py`, `backend/tests/test_replay_provider.py`, `docs/sprint.md`
+- Implemented: a fixed allowlist of synthetic fixture IDs, strict fixture schemas, exact normalized request matching, deterministic recorded plan output, and explicit result metadata (`mode="replay"`, fixture ID, fixture model, prompt version, zero latency, unknown token usage). Unknown IDs, fixture file errors, invalid fixture contents and request mismatches return stable replay errors. Replay has no DB/session dependency and cannot write business records or reserve model quota.
+- Tests/checks actually run from `backend`: `python -m ruff check app tests` passed; `python -m ruff format --check app tests` passed (38 files); `python -m mypy app` passed (29 source files); `python -m pytest -q -p no:cacheprovider` passed (18 tests, two dependency deprecation warnings). Tests confirm repeat determinism, distinct fixture selection, mode/ID labels, path-like unknown ID rejection and exact input mismatch rejection. No network call was made.
+- Next action: D2.3 is verified. D2.4 is next and remains unstarted.
+
+## Ticket log — D2.4
+
+- Status: VERIFIED
+- Files changed: `backend/app/llm/base.py`, `backend/app/llm/errors.py`, `backend/app/llm/groq.py`, `backend/app/prompts/planner_v1.md`, `backend/app/services/policy.py`, `backend/app/services/planning.py`, `backend/tests/test_groq_provider.py`, `backend/tests/test_planning_schemas.py`, `backend/tests/test_planning_repair.py`, `docs/daily/day-02.md`, `docs/sprint.md`
+- Implemented: conservative natural-language field extraction for the documented onboarding sentence shape; incomplete, ambiguous, unconsented, duplicate and unsupported dependency requests return `NEEDS_INPUT`; strict plan semantics require exactly the requested actions, canonical dependency order, and field values matching the normalized intake. Live output gets at most one repair call, each attempt reserves quota and records sanitized usage. Repair feedback accepts only fixed validation codes. No execution or business-table writes occur.
+- Live verification: the first synthetic request reached Groq and exposed a strict JSON Schema rejection because the union had two discriminator fields (`step_id` and `tool`). The provider schema now uses the unique `tool` discriminator and application code derives stable step IDs before Pydantic validation. A subsequent quota-guarded synthetic request returned `mode=live`, model `openai/gpt-oss-20b`, the three ordered expected actions, and one `SUCCEEDED` usage row. The temporary synthetic test session, usage row and quota reservations were cleaned up. The response token counts were not captured in the smoke output.
+- Commands actually run from `backend`: `python -m ruff check app migrations tests` passed; `python -m ruff format --check app migrations tests` passed (43 files); `python -m mypy app` passed (29 source files); `python -m pytest -q -p no:cacheprovider` passed (25 tests, two dependency deprecation warnings). From repository root: `git -c safe.directory=E:/businessflow-ai diff --check` passed. No replay or test command called a live model.
+- Limitations: natural-language extraction is intentionally conservative and recognizes explicit company/contact/email phrasing; unclear or unsupported text requires structured clarification. There is not yet a planning HTTP endpoint or run persistence wiring; Day 3 handles orchestration.
+- Next action: Day 2 and D2.4 are verified. D3.1 is next and remains unstarted.

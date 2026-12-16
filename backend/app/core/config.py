@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -20,6 +20,15 @@ class Settings(BaseSettings):
     database_target: str | None = None
     app_env: Literal["development", "test", "production"] = "development"
     public_origin: str | None = None
+    llm_mode: Literal["replay", "live"] = "replay"
+    llm_live_enabled: bool = False
+    groq_api_key: SecretStr | None = None
+
+    @model_validator(mode="after")
+    def validate_live_mode(self) -> "Settings":
+        if self.llm_mode == "live" and (not self.llm_live_enabled or not self.groq_api_key):
+            raise ValueError("Live mode requires LLM_LIVE_ENABLED and GROQ_API_KEY")
+        return self
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",
@@ -59,7 +68,9 @@ class Settings(BaseSettings):
         if url.host not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("Local migrations are restricted to a loopback PostgreSQL host")
         if "prod" in (url.database or "").lower():
-            raise ValueError("Refusing to run a local migration against a production-named database")
+            raise ValueError(
+                "Refusing to run a local migration against a production-named database"
+            )
         return self.database_url
 
     def allowed_origins(self) -> set[str]:

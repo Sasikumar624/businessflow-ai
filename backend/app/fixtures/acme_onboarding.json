@@ -1,0 +1,41 @@
+{
+  "fixture_id": "acme_onboarding",
+  "mode": "replay",
+  "model": "recorded-fixture",
+  "prompt_version": "planner_v1",
+  "request": {
+    "company_name": "Acme Ltd",
+    "contact_name": "Priya Sharma",
+    "contact_email": "priya@acme.test",
+    "consent_confirmed": true,
+    "requested_actions": ["create_customer", "upsert_crm", "draft_welcome_email"],
+    "request_text": null
+  },
+  "plan": {
+    "steps": [
+      {
+        "step_id": "create_customer",
+        "tool": "create_customer",
+        "arguments": {
+          "company_name": "Acme Ltd",
+          "contact_name": "Priya Sharma",
+          "contact_email": "priya@acme.test"
+        }
+      },
+      {
+        "step_id": "upsert_crm",
+        "tool": "upsert_crm",
+        "arguments": {"contact_email": "priya@acme.test"}
+      },
+      {
+        "step_id": "draft_welcome_email",
+        "tool": "draft_welcome_email",
+        "arguments": {
+          "contact_email": "priya@acme.test",
+          "subject": "Welcome to Acme Ltd",
+          "body": "Hello Priya Sharma, welcome to Acme Ltd. We look forward to working with you."
+        }
+      }
+    ]
+  }
+}

@@ -10,7 +10,7 @@ from sqlalchemy.sql import text
 from app.core.config import get_settings
 from app.db import models  # noqa: F401 - register metadata models
 
-EXPECTED_SCHEMA_REVISION = "0002_auth_sessions"
+EXPECTED_SCHEMA_REVISION = "0003_llm_quota_usage"
 logger = logging.getLogger(__name__)
 
 
@@ -32,9 +32,7 @@ class Database:
             else None
         )
         self._sessions = (
-            async_sessionmaker(self._engine, expire_on_commit=False)
-            if self._engine
-            else None
+            async_sessionmaker(self._engine, expire_on_commit=False) if self._engine else None
         )
 
     @property

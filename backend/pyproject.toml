@@ -6,6 +6,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic==1.20.1",
     "fastapi==0.163.2",
+    "groq==1.7.0",
     "pydantic-settings==2.16.3",
     "psycopg[binary]==3.3.9",
     "pwdlib[argon2]==0.4.2",
@@ -21,6 +22,10 @@ build-backend = "setuptools.build_meta"
 where = ["."]
 include = ["app*"]
 exclude = ["migrations*"]
+
+[tool.setuptools.package-data]
+"app.fixtures" = ["*.json"]
+"app.prompts" = ["*.md"]
 
 [project.optional-dependencies]
 dev = [

@@ -69,7 +69,9 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(64), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(512), nullable=False)
     role: Mapped[str] = mapped_column(String(16), nullable=False)
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -109,3 +111,44 @@ class Run(Base):
     )
 
     session: Mapped[UserSession] = relationship(back_populates="runs")
+
+
+class LlmQuotaBucket(Base):
+    """Atomic request/token reservations by server-defined quota window."""
+
+    __tablename__ = "llm_quota_buckets"
+    __table_args__ = (
+        CheckConstraint("request_count >= 0", name="ck_llm_quota_requests_nonnegative"),
+        CheckConstraint("reserved_tokens >= 0", name="ck_llm_quota_tokens_nonnegative"),
+    )
+
+    bucket_kind: Mapped[str] = mapped_column(String(32), primary_key=True)
+    bucket_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    request_count: Mapped[int] = mapped_column(nullable=False, default=0)
+    reserved_tokens: Mapped[int] = mapped_column(nullable=False, default=0)
+
+
+class LlmUsage(Base):
+    """Sanitized provider attempt metadata; request text and credentials are excluded."""
+
+    __tablename__ = "llm_usage"
+    __table_args__ = (
+        CheckConstraint("mode = 'live'", name="ck_llm_usage_live_mode"),
+        CheckConstraint("status IN ('SUCCEEDED', 'FAILED')", name="ck_llm_usage_status"),
+        Index("ix_llm_usage_created_at", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    session_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    prompt_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    latency_ms: Mapped[int] = mapped_column(nullable=False)
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

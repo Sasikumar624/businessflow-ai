@@ -114,8 +114,6 @@ def test_demo_session_isolated_replay_with_simulated_approval(client: TestClient
 
 
 def test_auth_mutation_rejects_untrusted_origin(client: TestClient) -> None:
-    response = client.post(
-        "/api/v1/auth/demo", headers={"Origin": "https://attacker.example"}
-    )
+    response = client.post("/api/v1/auth/demo", headers={"Origin": "https://attacker.example"})
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "origin_not_allowed"

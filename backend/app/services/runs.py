@@ -32,10 +32,6 @@ async def create_queued_run(session: AsyncSession, *, session_id: UUID) -> Run:
     return run
 
 
-async def read_scoped_run(
-    session: AsyncSession, *, session_id: UUID, run_id: UUID
-) -> Run | None:
+async def read_scoped_run(session: AsyncSession, *, session_id: UUID, run_id: UUID) -> Run | None:
     """Read a run only when its owning server session matches the trusted scope."""
-    return await session.scalar(
-        select(Run).where(Run.id == run_id, Run.session_id == session_id)
-    )
+    return await session.scalar(select(Run).where(Run.id == run_id, Run.session_id == session_id))

@@ -24,7 +24,9 @@ def upgrade() -> None:
             "created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
         ),
         sa.CheckConstraint("role IN ('operator', 'approver')", name="ck_users_role"),
-        sa.CheckConstraint("username = lower(btrim(username))", name="ck_users_username_normalized"),
+        sa.CheckConstraint(
+            "username = lower(btrim(username))", name="ck_users_username_normalized"
+        ),
         sa.CheckConstraint("length(password_hash) > 0", name="ck_users_password_hash_nonempty"),
     )
     op.create_index("ix_users_username", "users", ["username"], unique=True)

@@ -24,12 +24,16 @@ async def create_user(username: str, role: str, password: str) -> None:
     try:
         settings.migration_url()
     except ValueError as error:
-        raise SystemExit("Refusing to provision a private account outside the local database.") from error
+        raise SystemExit(
+            "Refusing to provision a private account outside the local database."
+        ) from error
     if not database.configured:
         raise SystemExit("DATABASE_URL must be configured before provisioning an account.")
     normalized_username = username.strip().lower()
     if not USERNAME_PATTERN.fullmatch(normalized_username):
-        raise SystemExit("Username must be 3–64 lowercase letters, numbers, dots, underscores, or hyphens.")
+        raise SystemExit(
+            "Username must be 3–64 lowercase letters, numbers, dots, underscores, or hyphens."
+        )
     if role not in {"operator", "approver"}:
         raise SystemExit("Role must be operator or approver.")
 
@@ -48,7 +52,9 @@ async def create_user(username: str, role: str, password: str) -> None:
             await db.commit()
         except IntegrityError as error:
             await db.rollback()
-            raise SystemExit("Could not create the account; the username may already exist.") from error
+            raise SystemExit(
+                "Could not create the account; the username may already exist."
+            ) from error
 
 
 def main() -> None:
