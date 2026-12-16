@@ -1,16 +1,29 @@
-"""Session-scoped operations for the initial queued run foundation."""
+"""Session-scoped run creation, planning, and checkpoint access operations."""
 
 from datetime import UTC, datetime
+from typing import cast
 from uuid import UUID
 
-from sqlalchemy import select
+from langgraph.graph.state import CompiledStateGraph
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Run, UserSession
+from app.agent.checkpoints import checkpoint_config, invoke_checkpointed_graph
+from app.agent.state import AgentState
+from app.db.models import Run, User, UserSession
+from app.schemas.planning import OnboardingInput
 
 
 class SessionUnavailableError(Exception):
     """The trusted server-side session scope is missing, expired, or revoked."""
+
+
+class RunUnavailableError(Exception):
+    """A run or its checkpoint is unavailable in the caller's session scope."""
+
+
+class RunStateConflictError(Exception):
+    """The run cannot be planned or replanned from its current lifecycle state."""
 
 
 async def create_queued_run(session: AsyncSession, *, session_id: UUID) -> Run:
@@ -35,3 +48,137 @@ async def create_queued_run(session: AsyncSession, *, session_id: UUID) -> Run:
 async def read_scoped_run(session: AsyncSession, *, session_id: UUID, run_id: UUID) -> Run | None:
     """Read a run only when its owning server session matches the trusted scope."""
     return await session.scalar(select(Run).where(Run.id == run_id, Run.session_id == session_id))
+
+
+PlanningGraph = CompiledStateGraph[AgentState, None, AgentState, AgentState]
+PLANNABLE_RUN_STATES = {"QUEUED", "NEEDS_INPUT", "WAITING_APPROVAL", "FAILED"}
+REPLANNABLE_FAILURE_STAGES = {None, "prepare", "plan", "validate"}
+
+
+async def plan_or_replan_run(
+    session: AsyncSession,
+    *,
+    session_id: UUID,
+    run_id: UUID,
+    onboarding_input: OnboardingInput,
+    graph: PlanningGraph,
+) -> AgentState:
+    """Authorize and lock a pre-execution run, create a new version, then plan it.
+
+    The lock is released before graph execution so no DB transaction spans a model
+    request. The run stays in PLANNING until the graph result is committed.
+    """
+    owner = await _active_owner_session(session, session_id=session_id)
+    if owner is None:
+        raise RunUnavailableError("The run is unavailable")
+    run = await session.scalar(
+        select(Run).where(Run.id == run_id, Run.session_id == owner.id).with_for_update()
+    )
+    if run is None:
+        raise RunUnavailableError("The run is unavailable")
+    if run.status not in PLANNABLE_RUN_STATES or (
+        run.status == "FAILED" and run.failure_stage not in REPLANNABLE_FAILURE_STAGES
+    ):
+        raise RunStateConflictError("The run cannot be replanned from its current state")
+
+    next_version = (run.current_plan_version or 0) + 1
+    run.status = "PLANNING"
+    run.current_plan_version = next_version
+    run.failure_stage = None
+    run.failure_code = None
+    await session.commit()
+
+    initial_state: AgentState = {
+        "run_id": str(run.id),
+        "session_id": str(owner.id),
+        "scope_id": str(owner.scope_id),
+        "status": "PLANNING",
+        "onboarding_input": onboarding_input.model_dump(mode="json"),
+        "plan_version": next_version,
+        "normalized_request": None,
+        "plan": None,
+        "plan_hash": None,
+        "missing_fields": [],
+        "clarification_code": None,
+        "mode": None,
+        "model": None,
+        "prompt_version": None,
+        "fixture_id": None,
+        "failure_stage": None,
+        "failure_code": None,
+    }
+    result = await invoke_checkpointed_graph(graph, initial_state)
+
+    current_run = await session.scalar(
+        select(Run).where(Run.id == run_id, Run.session_id == owner.id).with_for_update()
+    )
+    if (
+        current_run is None
+        or current_run.current_plan_version != next_version
+        or current_run.status != "PLANNING"
+    ):
+        await session.rollback()
+        raise RunStateConflictError("The run changed while planning was in progress")
+    current_run.status = result["status"]
+    current_run.failure_stage = result.get("failure_stage")
+    current_run.failure_code = result.get("failure_code")
+    await session.commit()
+    return result
+
+
+async def read_run_checkpoint(
+    session: AsyncSession,
+    *,
+    session_id: UUID,
+    run_id: UUID,
+    graph: PlanningGraph,
+) -> AgentState:
+    """Authorize run and active session ownership before querying its checkpoint."""
+    owner = await _active_owner_session(session, session_id=session_id)
+    if owner is None:
+        raise RunUnavailableError("The run is unavailable")
+    run = await session.scalar(select(Run).where(Run.id == run_id, Run.session_id == owner.id))
+    if run is None:
+        raise RunUnavailableError("The run is unavailable")
+
+    snapshot = await graph.aget_state(checkpoint_config(run_id))
+    state = snapshot.values
+    if (
+        not state
+        or state.get("run_id") != str(run.id)
+        or state.get("session_id") != str(owner.id)
+        or state.get("scope_id") != str(owner.scope_id)
+        or state.get("plan_version") != run.current_plan_version
+    ):
+        raise RunUnavailableError("The run is unavailable")
+    return cast(AgentState, state)
+
+
+async def _active_owner_session(
+    session: AsyncSession,
+    *,
+    session_id: UUID,
+) -> UserSession | None:
+    """Resolve an active demo or private session with a still-active principal."""
+    return await session.scalar(
+        select(UserSession)
+        .outerjoin(User, User.id == UserSession.user_id)
+        .where(
+            UserSession.id == session_id,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > datetime.now(UTC),
+            or_(
+                and_(
+                    UserSession.role == "demo",
+                    UserSession.user_id.is_(None),
+                    UserSession.mode == "replay",
+                ),
+                and_(
+                    UserSession.role.in_(("operator", "approver")),
+                    UserSession.user_id.is_not(None),
+                    User.role == UserSession.role,
+                    User.is_active.is_(True),
+                ),
+            ),
+        )
+    )

@@ -1,5 +1,10 @@
 """PostgreSQL checkpoint setup and restoration tests against the isolated test DB."""
 
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy.engine import make_url
@@ -105,3 +110,37 @@ def test_checkpoint_restores_plan_after_reopening_saver() -> None:
     assert restored["model"] == "recorded-fixture"
     assert restored["prompt_version"] == "planner_v1"
     assert restored["mode"] == "replay"
+
+
+def test_checkpoint_plan_survives_a_separate_python_process() -> None:
+    run_id, session_id, scope_id = (uuid4() for _ in range(3))
+    worker = [sys.executable, "-m", "tests.checkpoint_process_worker"]
+    environment = os.environ.copy()
+    environment["DATABASE_URL"] = test_database_url
+    environment["APP_ENV"] = "test"
+    environment["DATABASE_TARGET"] = "test"
+
+    def invoke_worker(action: str) -> dict[str, object]:
+        completed = subprocess.run(
+            [*worker, action, str(run_id), str(session_id), str(scope_id)],
+            cwd=Path(__file__).resolve().parents[1],
+            env=environment,
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=30,
+        )
+        assert completed.returncode == 0, f"checkpoint worker failed ({action})"
+        return json.loads(completed.stdout.strip().splitlines()[-1])
+
+    written = invoke_worker("write")
+    restored = invoke_worker("read")
+
+    async def cleanup() -> None:
+        async with open_postgres_checkpointer(test_database_url) as saver:
+            await saver.adelete_thread(str(run_id))
+
+    run_db(cleanup())
+
+    assert written["status"] == "WAITING_APPROVAL"
+    assert restored == written
