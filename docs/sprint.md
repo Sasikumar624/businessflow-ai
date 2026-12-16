@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 4
-- Next ticket: D4.1 (not started)
+- Next ticket: D4.2 (D4.1 verified)
 - Overall status: IN_PROGRESS
 - Last verified commit: none
 
@@ -11,7 +11,7 @@
 | 1 | VERIFIED | D1.1–D1.5 verified. Groq synthetic structured output passed; static export, local memory budget, and current Render/Neon free-tier feasibility were checked. |
 | 2 | VERIFIED | D2.1–D2.4 and Day 2 exit gate verified. Synthetic live plan passed semantic validation with ordered expected actions. |
 | 3 | VERIFIED | D3.1–D3.3 and Day 3 exit gate verified: persisted planning state restored in a separate Python process; corrections increment plan versions; unauthorized checkpoint reads are denied. |
-| 4 | NOT_STARTED | |
+| 4 | IN_PROGRESS | D4.1 schema and migration verified; D4.2 MCP server/client remains. |
 | 5 | NOT_STARTED | |
 | 6 | NOT_STARTED | |
 | 7 | NOT_STARTED | |
@@ -20,6 +20,18 @@
 | 10 | NOT_STARTED | |
 
 ## Ticket log
+
+## Ticket log — D4.1
+
+- Status: VERIFIED
+- Objective: add PostgreSQL constraints and records for immutable plans, approvals, execution leases, sandbox business effects, attempts, and idempotency receipts.
+- Files changed: `backend/app/db/models.py`, `backend/app/db/session.py`, `backend/migrations/env.py`, `backend/migrations/versions/0004_sandbox_execution_schema.py`, `backend/tests/test_execution_schema.py`, `docs/daily/day-04.md`, `docs/sprint.md`
+- Implemented: `run_plans` binds normalized request, JSON plan, SHA-256 digest, version and planner metadata; `approvals` stores one decision per run/version; `execution_claims` stores hashed lease ownership and a fencing counter; customers are unique by scope/email; CRM rows are unique by scope/customer; email outbox is constrained to `DRAFT` and unique by run/version/step; step attempts have unique bounded cycle/attempt numbers; tool receipts have unique run/version/step and idempotency key plus a 32-byte argument digest. No email transport or business execution path was added.
+- Migration evidence: revision `0004_sandbox_execution_schema` applied to the explicitly isolated test database and guarded loopback development database. Re-running `alembic upgrade head` on test completed without another upgrade. `alembic current` reported `0004_sandbox_execution_schema (head)` for both targets.
+- Checks actually run from `backend`: focused Ruff lint and formatting passed; `python -m mypy app` passed (33 source files); focused schema tests passed (2 tests); full `python -m pytest -o addopts= -q -p no:cacheprovider` passed (38 tests, one existing FastAPI telemetry deprecation warning). `python -m alembic check` passed with no new operations after excluding the LangGraph-owned checkpoint tables from app migration comparisons. The PostgreSQL integration tests confirmed all eight new tables exist and duplicate customer email within one scope is rejected. From repository root: `git -c safe.directory=E:/businessflow-ai diff --check` passed.
+- Side-effect evidence: after the tests, a read-only count query against the local development database returned zero rows in `customers`, `crm_records`, `email_outbox`, `approvals`, `execution_claims`, `step_attempts`, and `tool_receipts`. The uniqueness integration test removed its temporary synthetic customer.
+- Limitations: the schema alone does not authorize writes; approval validation, claim acquisition, transactional MCP handlers and receipt reconciliation remain unimplemented. No live inference, network request, email, deployment or billing action occurred.
+- Next action: D4.1 is verified. D4.2 is next: implement the private MCP stdio server/client and three typed tools with transaction-bound policy enforcement.
 
 ## Ticket log — D3.1
 
@@ -53,7 +65,7 @@
 - Commands actually run from `backend`: `python -m ruff check app migrations run_api.py tests ..\\scripts\\checkpoint_setup.py` (passed); `python -m ruff format --check app migrations run_api.py tests ..\\scripts\\checkpoint_setup.py` (53 files passed); `python -m mypy app run_api.py ..\\scripts\\checkpoint_setup.py` (35 source files passed); `python -m pytest -o addopts= -q -p no:cacheprovider` (36 passed, one FastAPI telemetry deprecation warning); `python -m compileall -q app tests ..\\scripts\\checkpoint_setup.py` (passed). From repository root: `git -c safe.directory=E:/businessflow-ai diff --check` (passed).
 - Results: PostgreSQL-backed service/graph test corrected an incomplete synthetic request into a valid `WAITING_APPROVAL` plan; same-run replan advanced versions 2→3 and changed the plan hash. Another active session was denied before its checkpoint probe ran. A terminal `REJECTED` run could not be replanned. A separate Python worker wrote a synthetic replay plan, exited, and a second process restored identical run/thread, plan hash, mode, model, and prompt metadata. Temporary run/session/checkpoint rows were cleaned up. No business-table effects or live inference occurred.
 - Limitations: there is not yet an HTTP run route; the internal planning service and separate-process checkpoint test provide Day 3 evidence. No live model call or business-table write occurred.
-- Next action: D3.3 and the Day 3 exit gate are verified. D4.1 is next and has not started.
+- Next action (at D3.3 close): D3.3 and the Day 3 exit gate were verified; D4.1 was next. D4.1 is verified in the following ticket entry.
 
 - Ticket ID: D1.1
 - Status: VERIFIED

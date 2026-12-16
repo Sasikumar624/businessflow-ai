@@ -19,6 +19,17 @@ except ValueError as error:
     raise RuntimeError(str(error)) from error
 config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 target_metadata = Base.metadata
+CHECKPOINTER_TABLES = {
+    "checkpoint_blobs",
+    "checkpoint_migrations",
+    "checkpoint_writes",
+    "checkpoints",
+}
+
+
+def include_name(name: str, type_: str, parent_names: dict[str, str]) -> bool:
+    """Keep LangGraph-owned checkpoint tables out of application migration diffs."""
+    return not (type_ == "table" and name in CHECKPOINTER_TABLES)
 
 
 def run_migrations_offline() -> None:
@@ -29,6 +40,7 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
+        include_name=include_name,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -42,7 +54,12 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            compare_type=True,
+            include_name=include_name,
+        )
         with context.begin_transaction():
             context.run_migrations()
 
