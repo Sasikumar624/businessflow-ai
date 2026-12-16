@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 5
-- Next ticket: D5.3 (D5.1 and D5.2 verified; Day 5 exit gate still open)
+- Next ticket: D6.1 (D5.1–D5.3 implemented; Day 5 exit gate blocked on MCP stdio subprocess verification)
 - Overall status: IN_PROGRESS
 - Last verified commit: none
 
@@ -12,7 +12,7 @@
 | 2 | VERIFIED | D2.1–D2.4 and Day 2 exit gate verified. Synthetic live plan passed semantic validation with ordered expected actions. |
 | 3 | VERIFIED | D3.1–D3.3 and Day 3 exit gate verified: persisted planning state restored in a separate Python process; corrections increment plan versions; unauthorized checkpoint reads are denied. |
 | 4 | VERIFIED | D4.1 schema/migration, D4.2 authorized MCP stdio tools, and D4.3 retry/conflict/concurrency/unknown-tool integration cases passed. |
-| 5 | IN_PROGRESS | D5.1 and D5.2 verified. Durable approval interrupt/resume survives checkpointer reopen; focused graph, approval and run-planning tests pass. Full suite remains blocked by Windows subprocess `WinError 5` in existing MCP stdio tests. D5.3 and Day 5 exit gate remain open. |
+| 5 | IN_PROGRESS | D5.1–D5.3 implemented. Focused auth, isolation, CSRF, cookie, approval and direct no-claim tests pass. Full suite: 57 passed, 6 MCP stdio tests blocked by Windows subprocess `WinError 5`; Day 5 exit gate remains blocked on protocol verification. |
 | 6 | NOT_STARTED | |
 | 7 | NOT_STARTED | |
 | 8 | NOT_STARTED | |
@@ -41,6 +41,16 @@
 - Commands actually run from `backend`: `.venv\Scripts\python.exe -m ruff check .` passed (temporary directory scan warnings); `.venv\Scripts\python.exe -m ruff format --check .` passed (64 files); `.venv\Scripts\python.exe -m mypy app` passed (40 source files); `.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_agent_graph.py tests/test_approval_resume.py tests/test_approvals.py tests/test_run_planning.py --tb=short` passed (13 tests); full `.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --tb=no` ran 49 tests: 43 passed and 6 MCP stdio tests failed with Windows `PermissionError` / `WinError 5` creating subprocess pipes. `git -c safe.directory=E:/businessflow-ai -c core.whitespace=cr-at-eol diff --check` passed; `cr-at-eol` accounts for the existing CRLF test file.
 - Limitations: execution remains disabled after resume; the run remains at `WAITING_APPROVAL` until Day 6 adds execution. MCP stdio integration cases could not run in this command environment because subprocess pipes are denied; earlier Day 4 evidence recorded successful MCP runs in the user's environment. No model request, email, deployment or billing action occurred.
 - Next action: D5.3; finish auth/session isolation, CSRF, secure-cookie and public replay simulation adversarial checks. Day 5 exit gate remains open.
+
+## Ticket log — D5.3
+
+- Status: VERIFIED (ticket); Day 5 remains IN_PROGRESS because the full MCP stdio verification is blocked in this command environment.
+- Objective: complete auth/session isolation, CSRF, secure-cookie and public replay simulation boundaries with adversarial tests.
+- Files changed: `backend/tests/test_auth.py`, `backend/tests/test_approvals.py`, `backend/tests/test_mcp_tools.py`, `docs/daily/day-05.md`, `docs/sprint.md`.
+- Implemented: adversarial cases reject expired, revoked and role-tampered sessions; reject a client-supplied role at login; prove CSRF tokens cannot cross sessions; check production Secure/HttpOnly/SameSite cookie flags; confirm demo sessions use distinct scopes and cannot inspect or approve private plans; deny another operator session's plan read; require trusted Origin and session CSRF for approval; and deny direct approved-plan tool invocation without an execution claim, with zero sandbox effects.
+- Commands actually run from `backend`: `.venv\Scripts\python.exe -m ruff check .` passed (temporary directory scan warnings); `.venv\Scripts\python.exe -m ruff format --check .` passed (64 files); `.venv\Scripts\python.exe -m mypy app` passed (40 source files); focused `.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_auth.py tests/test_approvals.py tests/test_mcp_tools.py::test_approved_plan_without_execution_claim_is_denied_without_writes --tb=short` passed (22 tests, one FastAPI telemetry deprecation warning). Full `.venv\Scripts\python.exe -m pytest -o addopts= -q -p no:cacheprovider --tb=no` ran 63 tests: 57 passed and 6 MCP stdio cases failed to create Windows subprocess pipes (`PermissionError` / `WinError 5`). `git -c safe.directory=E:/businessflow-ai -c core.whitespace=cr-at-eol diff --check` passed.
+- Limitations: the six MCP protocol tests could not verify end-to-end stdio behavior in this command environment. The direct database policy test for approval-without-claim passed. No real user data, model calls, email, deployment or billing changes were involved.
+- Next action: D6.1 is queued after the Day 5 MCP protocol gate is rerun successfully in an environment that permits subprocess pipes.
 
 ## Ticket log — D4.1
 

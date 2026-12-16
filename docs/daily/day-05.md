@@ -2,7 +2,7 @@
 
 Status: IN_PROGRESS
 Date: 2026-12-16
-Tickets completed: D5.1, D5.2
+Tickets completed: D5.1, D5.2, D5.3
 
 ## What we did
 
@@ -24,6 +24,7 @@ The preview and decision are tied by a canonical SHA-256 digest and plan version
 4. Rejection sets the run to `REJECTED`. Approval is saved while the run remains `WAITING_APPROVAL`.
 5. The graph checkpoints at an approval interrupt. The resume service verifies the current plan, active requester and independent approver, committed approval, and pending checkpoint. It commits before passing a server-built reference through LangGraph `Command(resume=...)`.
 6. The resume endpoint reports `WAITING_APPROVAL` and `execution_started=false`. MCP rechecks active, distinct approver identity at its write boundary. No tool is invoked by resume.
+7. D5.3 adds adversarial auth and replay-boundary tests for expired/revoked/tampered sessions, caller-supplied roles, cross-session CSRF, production cookie flags, demo scope separation, unauthorized plan reads, untrusted origins, and approved direct tool calls without an execution claim.
 
 ## How to run and verify it
 
@@ -43,10 +44,11 @@ The test DB must be the configured isolated PostgreSQL test target. Approval tes
 
 - Focused approval and planning integration tests: **5 passed** against isolated PostgreSQL.
 - Focused durable graph/resume, approval and planning tests: **13 passed** against isolated PostgreSQL; the resume test closed and reopened the Postgres checkpointer before consuming the committed approval.
+- Focused auth/approval/no-claim security tests: **22 passed** against isolated PostgreSQL.
 - Ruff lint: passed. Ruff emitted access-denied warnings while scanning temporary build/cache directories.
 - Ruff format check: passed, 63 files.
 - Mypy: passed, 40 source files.
-- Full backend suite after D5.2: 49 tests ran; 43 passed and 6 MCP stdio tests failed because subprocess pipe creation returned Windows `PermissionError` / `WinError 5` in this command environment. An initial D5.1 run exposed a run-planning fixture cleanup issue from the newly persisted plans; cleanup was fixed and the focused planning test passes.
+- Full backend suite after D5.3: 63 tests ran; 57 passed and 6 MCP stdio tests failed because subprocess pipe creation returned Windows `PermissionError` / `WinError 5` in this command environment. The direct policy test for an approved plan without an execution claim passed and observed zero sandbox effects. An initial D5.1 run exposed a run-planning fixture cleanup issue from persisted plans; cleanup was fixed and the focused planning test passes.
 - `git diff --check`: passed. Temporary synthetic approval fixtures from the first failed run were removed by username prefix from the isolated test database; no development database business rows were targeted.
 - No model request or business-table write was made by the approval API tests; no email, deployment or billing action occurred.
 
@@ -56,7 +58,7 @@ Plan JSON is revalidated against deterministic semantics and the canonical diges
 
 ## Bugs, blockers and limitations
 
-Approval resume now consumes the durable interrupt but does not change the run to `EXECUTING` or invoke MCP; Day 6 adds the execution coordinator. The complete suite cannot verify MCP stdio behavior here because subprocess pipe creation is denied by the Windows command environment. An existing run-planning fixture needed explicit deletion of persisted `RunPlan` rows and now does so.
+Approval resume consumes the durable interrupt but does not change the run to `EXECUTING` or invoke MCP; Day 6 adds the execution coordinator. The complete suite cannot verify MCP stdio behavior here because subprocess pipe creation is denied by the Windows command environment. An existing run-planning fixture needed explicit deletion of persisted `RunPlan` rows and now does so.
 
 ## Interview preparation
 
@@ -67,4 +69,4 @@ Approval resume now consumes the durable interrupt but does not change the run t
 
 ## Day exit gate and next step
 
-D5.1 and D5.2 are verified. Day 5 remains in progress because D5.3 and the complete exit gate are open. Next ticket: D5.3, adversarial auth/session isolation and replay simulation checks. Suggested commit after the Day 5 gate: `feat: enforce human approval and execution policy`.
+D5.1–D5.3 are implemented and their focused tests pass. Day 5 remains IN_PROGRESS because six MCP stdio protocol tests fail to start subprocess pipes in this command environment, so the full Day 5 exit gate is blocked. Rerun the suite in an environment that permits Windows subprocess pipes before starting D6.1. Suggested commit after the Day 5 gate: `feat: enforce human approval and execution policy`.

@@ -31,7 +31,8 @@ from app.db.models import (
 from app.db.session import database
 from app.mcp_tools.client import McpToolCallError, McpToolClient
 from app.mcp_tools.contracts import ToolInvocation
-from app.schemas.planning import NormalizedRequest
+from app.mcp_tools.execution import ToolExecutionDenied, execute_approved_step
+from app.schemas.planning import CreateCustomerArguments, NormalizedRequest
 from tests.conftest import run_db
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -73,6 +74,17 @@ def test_stdio_tool_denies_missing_approval_without_business_writes() -> None:
     try:
         code = run_db(_call_without_approval(fixture))
         assert code == "execution_not_authorized"
+    finally:
+        run_db(_remove_execution_fixture(fixture))
+
+
+def test_approved_plan_without_execution_claim_is_denied_without_writes() -> None:
+    """A valid approval alone cannot bypass the current execution claim check."""
+    fixture = run_db(_seed_execution_fixture(approved=True, with_claim=False))
+    try:
+        code = run_db(_call_without_claim(fixture))
+        assert code == "execution_not_authorized"
+        assert run_db(_sandbox_counts(fixture)) == (0, 0, 0)
     finally:
         run_db(_remove_execution_fixture(fixture))
 
@@ -120,7 +132,7 @@ def test_stdio_unknown_protocol_tool_is_denied_without_writes() -> None:
         run_db(_remove_execution_fixture(fixture))
 
 
-async def _seed_execution_fixture(*, approved: bool) -> ExecutionFixture:
+async def _seed_execution_fixture(*, approved: bool, with_claim: bool = True) -> ExecutionFixture:
     """Seed an isolated private requester, approver, executing run, plan and claim."""
     scope_id = uuid4()
     run_id = uuid4()
@@ -241,14 +253,15 @@ async def _seed_execution_fixture(*, approved: bool) -> ExecutionFixture:
                     simulated=False,
                 )
             )
-        session.add(
-            ExecutionClaim(
-                run_id=run_id,
-                owner_token_hash=hashlib.sha256(claim_token.encode("utf-8")).digest(),
-                fencing_counter=1,
-                lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        if with_claim:
+            session.add(
+                ExecutionClaim(
+                    run_id=run_id,
+                    owner_token_hash=hashlib.sha256(claim_token.encode("utf-8")).digest(),
+                    fencing_counter=1,
+                    lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+                )
             )
-        )
     return ExecutionFixture(
         invocation=ToolInvocation(
             run_id=run_id,
@@ -347,6 +360,25 @@ async def _call_without_approval(fixture: ExecutionFixture) -> str:
         )
     assert customer_count is None and receipt_count is None and attempt_count is None
     return error.value.code
+
+
+async def _call_without_claim(fixture: ExecutionFixture) -> str:
+    """Call the actual typed MCP policy service with approval but no lease row."""
+    async with database.session_factory() as session:
+        try:
+            await execute_approved_step(
+                session,
+                invocation=fixture.invocation,
+                tool="create_customer",
+                arguments=CreateCustomerArguments(
+                    company_name=COMPANY_NAME,
+                    contact_name=CONTACT_NAME,
+                    contact_email=CONTACT_EMAIL,
+                ),
+            )
+        except ToolExecutionDenied as error:
+            return error.code
+    raise AssertionError("The MCP policy service accepted a call without an execution claim")
 
 
 async def _call_customer_twice(fixture: ExecutionFixture) -> tuple[bool, int, int, int]:

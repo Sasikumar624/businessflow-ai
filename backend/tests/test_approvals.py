@@ -5,11 +5,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from pwdlib import PasswordHash
 from sqlalchemy import delete, func, select
 
 from app.agent.graph import canonical_plan_hash
+from app.api.routers import auth as auth_router
 from app.core.security import create_session_token, hash_session_token
 from app.db.models import Approval, Run, RunPlan, User, UserSession
 from app.db.session import database
@@ -18,6 +20,13 @@ from tests.conftest import TEST_ORIGIN, run_db
 PASSWORD_HASH = PasswordHash.recommended()
 SYNTHETIC_PASSWORD = "Synthetic-Approval-Password-2026"
 PLAN = json.loads(Path("app/fixtures/acme_onboarding.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(autouse=True)
+def reset_auth_rate_limiters() -> None:
+    """Prevent one test's shared loopback IP bucket from leaking into another test."""
+    auth_router.LOGIN_LIMITER._buckets.clear()
+    auth_router.DEMO_LIMITER._buckets.clear()
 
 
 def seed_pending_run() -> tuple[UUID, str, str]:
@@ -83,7 +92,7 @@ def seed_pending_run() -> tuple[UUID, str, str]:
     return run_id, owner_user_name, approver_user_name
 
 
-def cleanup_run(run_id: UUID, usernames: tuple[str, str]) -> None:
+def cleanup_run(run_id: UUID, usernames: tuple[str, ...]) -> None:
     async def clean() -> None:
         async with database.session_factory() as db:
             run = await db.scalar(select(Run).where(Run.id == run_id))
@@ -198,6 +207,8 @@ def test_demo_session_cannot_approve_private_plan(client: TestClient) -> None:
         preview = approver.get(f"/api/v1/runs/{run_id}/plan").json()
         demo = TestClient(client.app)
         demo_auth = demo.post("/api/v1/auth/demo", headers={"Origin": TEST_ORIGIN}).json()
+        private_preview = demo.get(f"/api/v1/runs/{run_id}/plan")
+        assert private_preview.status_code == 404
         response = demo.post(
             f"/api/v1/runs/{run_id}/approve",
             headers={"Origin": TEST_ORIGIN, "X-CSRF-Token": demo_auth["csrf_token"]},
@@ -205,5 +216,70 @@ def test_demo_session_cannot_approve_private_plan(client: TestClient) -> None:
         )
         assert response.status_code == 403
         assert response.json()["error"]["code"] == "approver_required"
+    finally:
+        cleanup_run(run_id, (owner_name, approver_name))
+
+
+def test_another_operator_session_cannot_read_private_plan(client: TestClient) -> None:
+    run_id, owner_name, approver_name = seed_pending_run()
+    outsider_name = f"approval-outsider-{uuid4().hex[:12]}"
+
+    async def seed_outsider() -> None:
+        async with database.session_factory() as db:
+            db.add(
+                User(
+                    username=outsider_name,
+                    role="operator",
+                    password_hash=PASSWORD_HASH.hash(SYNTHETIC_PASSWORD),
+                )
+            )
+            await db.commit()
+
+    run_db(seed_outsider())
+    try:
+        login(client, outsider_name)
+        response = client.get(f"/api/v1/runs/{run_id}/plan")
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "run_unavailable"
+    finally:
+        cleanup_run(run_id, (owner_name, approver_name, outsider_name))
+
+
+def test_approval_mutation_requires_trusted_origin_and_session_csrf(client: TestClient) -> None:
+    run_id, owner_name, approver_name = seed_pending_run()
+    try:
+        csrf = login(client, approver_name)
+        preview = client.get(f"/api/v1/runs/{run_id}/plan").json()
+        body = {"plan_version": 1, "plan_hash": preview["plan_hash"]}
+        missing_csrf = client.post(
+            f"/api/v1/runs/{run_id}/approve",
+            headers={"Origin": TEST_ORIGIN},
+            json=body,
+        )
+        assert missing_csrf.status_code == 403
+        assert missing_csrf.json()["error"]["code"] == "csrf_failed"
+        wrong_csrf = client.post(
+            f"/api/v1/runs/{run_id}/approve",
+            headers={"Origin": TEST_ORIGIN, "X-CSRF-Token": "0" * 64},
+            json=body,
+        )
+        assert wrong_csrf.status_code == 403
+        assert wrong_csrf.json()["error"]["code"] == "csrf_failed"
+        wrong_origin = client.post(
+            f"/api/v1/runs/{run_id}/approve",
+            headers={"Origin": "https://attacker.example", "X-CSRF-Token": csrf},
+            json=body,
+        )
+        assert wrong_origin.status_code == 403
+        assert wrong_origin.json()["error"]["code"] == "origin_not_allowed"
+
+        async def approval_count() -> int:
+            async with database.session_factory() as db:
+                count = await db.scalar(
+                    select(func.count()).select_from(Approval).where(Approval.run_id == run_id)
+                )
+                return int(count or 0)
+
+        assert run_db(approval_count()) == 0
     finally:
         cleanup_run(run_id, (owner_name, approver_name))
