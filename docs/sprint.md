@@ -1,8 +1,8 @@
 # BusinessFlow AI — Sprint Progress
 
 - Baseline: `businessai-agent.md` v1.4
-- Active day: 4
-- Next ticket: D4.3 (D4.2 verified)
+- Active day: 5
+- Next ticket: D5.1 (D4.3 and Day 4 exit gate verified)
 - Overall status: IN_PROGRESS
 - Last verified commit: none
 
@@ -11,7 +11,7 @@
 | 1 | VERIFIED | D1.1–D1.5 verified. Groq synthetic structured output passed; static export, local memory budget, and current Render/Neon free-tier feasibility were checked. |
 | 2 | VERIFIED | D2.1–D2.4 and Day 2 exit gate verified. Synthetic live plan passed semantic validation with ordered expected actions. |
 | 3 | VERIFIED | D3.1–D3.3 and Day 3 exit gate verified: persisted planning state restored in a separate Python process; corrections increment plan versions; unauthorized checkpoint reads are denied. |
-| 4 | IN_PROGRESS | D4.1 schema/migration and D4.2 authorized MCP stdio tools verified; D4.3 edge-case integration tests remain. |
+| 4 | VERIFIED | D4.1 schema/migration, D4.2 authorized MCP stdio tools, and D4.3 retry/conflict/concurrency/unknown-tool integration cases passed. |
 | 5 | NOT_STARTED | |
 | 6 | NOT_STARTED | |
 | 7 | NOT_STARTED | |
@@ -42,8 +42,18 @@
 - Commands actually run: package install `.venv\\Scripts\\python.exe -m pip install mcp==2.3.0` succeeded after approved network escalation; Ruff `check app migrations run_api.py tests ..\\scripts\\checkpoint_setup.py` passed; Ruff format check passed (61 files); mypy passed (40 source files); full isolated PostgreSQL suite passed (**40 passed**, one existing FastAPI telemetry warning). The targeted MCP test passed (2 tests) over real Windows stdio subprocesses. From repository root, `git -c safe.directory=E:/businessflow-ai diff --check` passed.
 - Results: `list_tools` returned exactly `create_customer`, `upsert_crm`, and `draft_welcome_email`. The authorized synthetic plan produced three receipts pointing to the actual customer, CRM and outbox rows; all three attempts succeeded and the email row remained `DRAFT`. With the exact approval absent, the server returned `execution_not_authorized`; customer, receipt and attempt counts stayed zero.
 - Database evidence: final read-only counts for customers, CRM, outbox, approvals, claims, attempts and receipts were all zero in both local and test databases after fixture cleanup.
-- Limitations: no API/graph route launches execution, and demo/simulated approval is rejected by these write handlers. Approval endpoints, run authorization/resume, retry/recovery and D4.3 idempotency/concurrency/unknown-tool cases remain later work. No live inference, email sending, deployment or billing action occurred.
-- Next action: D4.3 is next: test unknown tool denial, repeated identical calls, argument conflicts and concurrency against PostgreSQL/MCP while keeping public execution disabled.
+- Limitations: no API/graph route launches execution, and demo/simulated approval is rejected by these write handlers. Approval endpoints, run authorization/resume, and retry/recovery remain later work. No live inference, email sending, deployment or billing action occurred.
+- Next action: D4.3 and the Day 4 exit gate are verified. D5.1 is next; add the role-checked approval/rejection API with exact plan version/hash binding.
+
+## Ticket log — D4.3
+
+- Status: VERIFIED
+- Objective: exercise real MCP protocol behavior for unknown calls, repeated identical steps, changed arguments, and concurrent duplicate calls using explicitly authorized synthetic fixtures in the isolated PostgreSQL test database.
+- Files changed: `backend/tests/test_mcp_tools.py`, `docs/daily/day-04.md`, `docs/sprint.md`
+- Implemented: extended the official stdio client/server integration suite. Repeated calls return an equal original receipt and leave one customer, one receipt and one successful attempt. Two simultaneous identical tool calls serialize on the PostgreSQL run lock and return the same receipt without duplicating the effect. A changed company name for the same approved step is denied as `plan_arguments_mismatch` and leaves effect, receipt and attempt counts at zero. A direct official MCP client call to an unregistered `delete_customer` tool returns an error and leaves those counts at zero.
+- Commands actually run from `backend`: focused `python -m pytest -o addopts= -q -p no:cacheprovider tests/test_mcp_tools.py` passed (6 tests, one existing FastAPI telemetry deprecation warning); Ruff check passed; Ruff format check passed (61 files); mypy passed (40 source files); full `python -m pytest -o addopts= -q -p no:cacheprovider` passed (**44 tests**, one existing FastAPI telemetry deprecation warning). The first sandboxed focused run stalled before returning output because local subprocess creation is restricted; the approved rerun with local subprocess permission passed. From repository root, `git -c safe.directory=E:/businessflow-ai diff --check` passed.
+- Limitations: execution remains internal and private; no public workflow execution path was added. The tests establish idempotency for calls sharing the same immutable run/step and database transaction boundary; they do not claim cross-system exactly-once behavior. No live inference, email sending, deployment or billing action occurred.
+- Next action: Day 4 exit gate is verified. D5.1 is next; add the approval/rejection API with role checks and exact plan version/hash binding.
 
 ## Ticket log — D3.1
 

@@ -1,12 +1,16 @@
 """Isolated PostgreSQL tests for the private MCP stdio sandbox tools."""
 
+import asyncio
 import hashlib
 import secrets
+import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from mcp import Client, StdioServerParameters
 from sqlalchemy import delete, select
 
 from app.agent.graph import canonical_plan_hash
@@ -29,6 +33,8 @@ from app.mcp_tools.client import McpToolCallError, McpToolClient
 from app.mcp_tools.contracts import ToolInvocation
 from app.schemas.planning import NormalizedRequest
 from tests.conftest import run_db
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 COMPANY_NAME = "Synthetic MCP Example Ltd"
 CONTACT_NAME = "Morgan Example"
@@ -67,6 +73,49 @@ def test_stdio_tool_denies_missing_approval_without_business_writes() -> None:
     try:
         code = run_db(_call_without_approval(fixture))
         assert code == "execution_not_authorized"
+    finally:
+        run_db(_remove_execution_fixture(fixture))
+
+
+def test_stdio_repeated_identical_call_returns_original_receipt() -> None:
+    """A repeated tool call returns its committed receipt without a second effect."""
+    fixture = run_db(_seed_execution_fixture(approved=True))
+    try:
+        result = run_db(_call_customer_twice(fixture))
+        assert result[0] is True
+        assert result[1:] == (1, 1, 1)
+    finally:
+        run_db(_remove_execution_fixture(fixture))
+
+
+def test_stdio_changed_arguments_for_same_step_are_rejected() -> None:
+    """A conflicting retry cannot vary arguments from the approved immutable plan."""
+    fixture = run_db(_seed_execution_fixture(approved=True))
+    try:
+        code = run_db(_call_changed_customer_arguments(fixture))
+        assert code == "plan_arguments_mismatch"
+    finally:
+        run_db(_remove_execution_fixture(fixture))
+
+
+def test_stdio_concurrent_identical_calls_commit_one_effect() -> None:
+    """Concurrent calls serialize on PostgreSQL and return the same receipt."""
+    fixture = run_db(_seed_execution_fixture(approved=True))
+    try:
+        result = run_db(_call_customer_concurrently(fixture))
+        assert result[0] is True
+        assert result[1:] == (1, 1, 1)
+    finally:
+        run_db(_remove_execution_fixture(fixture))
+
+
+def test_stdio_unknown_protocol_tool_is_denied_without_writes() -> None:
+    """An unregistered MCP tool name returns an error and creates no sandbox rows."""
+    fixture = run_db(_seed_execution_fixture(approved=True))
+    try:
+        assert run_db(_call_unknown_tool(fixture)) is True
+        counts = run_db(_sandbox_counts(fixture))
+        assert counts == (0, 0, 0)
     finally:
         run_db(_remove_execution_fixture(fixture))
 
@@ -298,6 +347,119 @@ async def _call_without_approval(fixture: ExecutionFixture) -> str:
         )
     assert customer_count is None and receipt_count is None and attempt_count is None
     return error.value.code
+
+
+async def _call_customer_twice(fixture: ExecutionFixture) -> tuple[bool, int, int, int]:
+    """Repeat one exact invocation and check the effect, receipt and attempt counts."""
+    database_url = get_settings().database_url
+    if database_url is None:
+        raise AssertionError("The isolated test database URL is not configured")
+    arguments = {
+        "company_name": COMPANY_NAME,
+        "contact_name": CONTACT_NAME,
+        "contact_email": CONTACT_EMAIL,
+    }
+    async with McpToolClient(database_url=database_url, invocation=fixture.invocation) as client:
+        first = await client.call_tool("create_customer", arguments)
+        second = await client.call_tool("create_customer", arguments)
+    return (first == second, *await _customer_effect_counts(fixture))
+
+
+async def _call_customer_concurrently(fixture: ExecutionFixture) -> tuple[bool, int, int, int]:
+    """Submit the same first step concurrently through one real MCP session."""
+    database_url = get_settings().database_url
+    if database_url is None:
+        raise AssertionError("The isolated test database URL is not configured")
+    arguments = {
+        "company_name": COMPANY_NAME,
+        "contact_name": CONTACT_NAME,
+        "contact_email": CONTACT_EMAIL,
+    }
+    async with McpToolClient(database_url=database_url, invocation=fixture.invocation) as client:
+        first, second = await asyncio.gather(
+            client.call_tool("create_customer", arguments),
+            client.call_tool("create_customer", arguments),
+        )
+    return (first == second, *await _customer_effect_counts(fixture))
+
+
+async def _call_changed_customer_arguments(fixture: ExecutionFixture) -> str:
+    """Attempt the same approved step with a changed company name."""
+    database_url = get_settings().database_url
+    if database_url is None:
+        raise AssertionError("The isolated test database URL is not configured")
+    async with McpToolClient(database_url=database_url, invocation=fixture.invocation) as client:
+        with pytest.raises(McpToolCallError) as error:
+            await client.call_tool(
+                "create_customer",
+                {
+                    "company_name": "Changed Synthetic Ltd",
+                    "contact_name": CONTACT_NAME,
+                    "contact_email": CONTACT_EMAIL,
+                },
+            )
+    assert await _sandbox_counts(fixture) == (0, 0, 0)
+    return error.value.code
+
+
+async def _call_unknown_tool(fixture: ExecutionFixture) -> bool:
+    """Use the official protocol client directly to request an unregistered name."""
+    database_url = get_settings().database_url
+    if database_url is None:
+        raise AssertionError("The isolated test database URL is not configured")
+    parameters = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "app.mcp_tools.server"],
+        cwd=BACKEND_ROOT,
+        env={
+            "DATABASE_URL": database_url,
+            "BUSINESSFLOW_MCP_INVOCATION": fixture.invocation.model_dump_json(),
+        },
+    )
+    return await asyncio.to_thread(_run_unknown_tool_client, parameters)
+
+
+def _run_unknown_tool_client(parameters: StdioServerParameters) -> bool:
+    """Run subprocess protocol I/O on a Proactor loop on Windows."""
+
+    async def invoke() -> bool:
+        async with Client(parameters) as client:
+            result = await client.call_tool("delete_customer", {"contact_email": CONTACT_EMAIL})
+        return result.is_error
+
+    if sys.platform == "win32":
+        return asyncio.run(invoke(), loop_factory=asyncio.ProactorEventLoop)
+    return asyncio.run(invoke())
+
+
+async def _customer_effect_counts(fixture: ExecutionFixture) -> tuple[int, int, int]:
+    """Count this fixture's sandbox row, receipt and attempt after a repeated call."""
+    async with database.session_factory() as session:
+        customer_count = len(
+            list(
+                await session.scalars(select(Customer).where(Customer.scope_id == fixture.scope_id))
+            )
+        )
+        receipt_count = len(
+            list(
+                await session.scalars(
+                    select(ToolReceipt).where(ToolReceipt.run_id == fixture.run_id)
+                )
+            )
+        )
+        attempt_count = len(
+            list(
+                await session.scalars(
+                    select(StepAttempt).where(StepAttempt.run_id == fixture.run_id)
+                )
+            )
+        )
+    return customer_count, receipt_count, attempt_count
+
+
+async def _sandbox_counts(fixture: ExecutionFixture) -> tuple[int, int, int]:
+    """Count customer, receipt and attempt rows for one synthetic fixture."""
+    return await _customer_effect_counts(fixture)
 
 
 async def _remove_execution_fixture(fixture: ExecutionFixture) -> None:
