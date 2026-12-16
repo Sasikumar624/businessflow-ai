@@ -10,7 +10,7 @@ from sqlalchemy.sql import text
 from app.core.config import get_settings
 from app.db import models  # noqa: F401 - register metadata models
 
-EXPECTED_SCHEMA_REVISION = "0004_sandbox_execution_schema"
+EXPECTED_SCHEMA_REVISION = "0005_execution_audit"
 logger = logging.getLogger(__name__)
 
 

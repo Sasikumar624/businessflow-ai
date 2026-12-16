@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, select
 from app.agent.graph import canonical_plan_hash
 from app.api.routers import auth as auth_router
 from app.core.security import create_session_token, hash_session_token
-from app.db.models import Approval, Run, RunPlan, User, UserSession
+from app.db.models import Approval, AuditEvent, Run, RunPlan, User, UserSession
 from app.db.session import database
 from tests.conftest import TEST_ORIGIN, run_db
 
@@ -98,6 +98,7 @@ def cleanup_run(run_id: UUID, usernames: tuple[str, ...]) -> None:
             run = await db.scalar(select(Run).where(Run.id == run_id))
             if run is not None:
                 await db.execute(delete(Approval).where(Approval.run_id == run_id))
+                await db.execute(delete(AuditEvent).where(AuditEvent.run_id == run_id))
                 await db.execute(delete(RunPlan).where(RunPlan.run_id == run_id))
                 await db.execute(delete(Run).where(Run.id == run_id))
                 users = list(await db.scalars(select(User).where(User.username.in_(usernames))))
@@ -154,6 +155,19 @@ def test_valid_approval_is_durable_but_does_not_execute(client: TestClient) -> N
         assert approved.status_code == 200
         assert approved.json()["decision"] == "APPROVED"
         assert approved.json()["simulated"] is False
+        report = client.get(f"/api/v1/runs/{run_id}/report")
+        assert report.status_code == 200
+        assert report.json()["status"] == "WAITING_APPROVAL"
+        assert report.json()["verification_passed"] is False
+        assert report.json()["effects"] == {
+            "customers_created": 0,
+            "crm_records_written": 0,
+            "email_drafts_created": 0,
+            "emails_sent": 0,
+        }
+        audit = client.get(f"/api/v1/runs/{run_id}/audit")
+        assert audit.status_code == 200
+        assert [event["event_type"] for event in audit.json()] == ["approval_recorded"]
 
         async def inspect() -> tuple[int, str, str]:
             async with database.session_factory() as db:

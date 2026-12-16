@@ -17,7 +17,7 @@ class Settings(BaseSettings):
 
     database_url: str | None = None
     test_database_url: str | None = None
-    database_target: str | None = None
+    database_target: Literal["local", "test", "hosted"] | None = None
     app_env: Literal["development", "test", "production"] = "development"
     public_origin: str | None = None
     llm_mode: Literal["replay", "live"] = "replay"
@@ -59,11 +59,20 @@ class Settings(BaseSettings):
         return self.test_database_url
 
     def migration_url(self) -> str:
-        """Require explicit local/test intent before a schema-changing command."""
+        """Require explicit target intent before a schema-changing command."""
         if self.database_target == "test":
             return self.isolated_test_url()
+        if self.database_target == "hosted" and self.database_url:
+            url = make_url(self.database_url)
+            if not (url.host or "").lower().endswith(".neon.tech"):
+                raise ValueError("Hosted migrations are restricted to Neon PostgreSQL hosts")
+            if url.query.get("sslmode") not in {"require", "verify-ca", "verify-full"}:
+                raise ValueError("Hosted Neon migrations require sslmode=require or stronger")
+            if "test" in (url.database or "").lower():
+                raise ValueError("Use DATABASE_TARGET=test for an isolated test database")
+            return self.database_url
         if self.database_target != "local" or not self.database_url:
-            raise ValueError("Set DATABASE_TARGET=local or test before running migrations")
+            raise ValueError("Set DATABASE_TARGET=local, test, or hosted before running migrations")
         url = make_url(self.database_url)
         if url.host not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("Local migrations are restricted to a loopback PostgreSQL host")

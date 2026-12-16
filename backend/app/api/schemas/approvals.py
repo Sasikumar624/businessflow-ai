@@ -45,12 +45,14 @@ class ApprovalDecisionResponse(BaseModel):
 
 
 class ApprovalResumeResponse(BaseModel):
-    """Resume acknowledgement that explicitly reports execution has not started."""
+    """Execution result after the committed approval interrupt has been resumed."""
 
     run_id: UUID
     plan_version: int
     plan_hash: str
     approval_id: UUID
-    status: Literal["WAITING_APPROVAL"]
+    status: Literal["EXECUTING", "COMPLETED", "FAILED"]
     approval_committed: Literal[True]
-    execution_started: Literal[False]
+    execution_started: Literal[True]
+    receipt_count: int = Field(ge=0)
+    failure_code: str | None = None

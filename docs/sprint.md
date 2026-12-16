@@ -1,8 +1,8 @@
 # BusinessFlow AI — Sprint Progress
 
 - Baseline: `businessai-agent.md` v1.4
-- Active day: 5
-- Next ticket: D6.1 (D5.1–D5.3 implemented; Day 5 exit gate blocked on MCP stdio subprocess verification)
+- Active day: 6
+- Next ticket: D6.4 hosted smoke deployment (local container is verified; free Render service and Neon project exist, but the deployed source and database connection are not ready)
 - Overall status: IN_PROGRESS
 - Last verified commit: none
 
@@ -12,8 +12,8 @@
 | 2 | VERIFIED | D2.1–D2.4 and Day 2 exit gate verified. Synthetic live plan passed semantic validation with ordered expected actions. |
 | 3 | VERIFIED | D3.1–D3.3 and Day 3 exit gate verified: persisted planning state restored in a separate Python process; corrections increment plan versions; unauthorized checkpoint reads are denied. |
 | 4 | VERIFIED | D4.1 schema/migration, D4.2 authorized MCP stdio tools, and D4.3 retry/conflict/concurrency/unknown-tool integration cases passed. |
-| 5 | IN_PROGRESS | D5.1–D5.3 implemented. Focused auth, isolation, CSRF, cookie, approval and direct no-claim tests pass. Full suite: 57 passed, 6 MCP stdio tests blocked by Windows subprocess `WinError 5`; Day 5 exit gate remains blocked on protocol verification. |
-| 6 | NOT_STARTED | |
+| 5 | VERIFIED | Reran the real MCP stdio suite with subprocess permission: 7 passed. The complete backend suite then passed 63 tests; approval, isolation, CSRF, cookie, and no-claim coverage passed. |
+| 6 | IN_PROGRESS | D6.1–D6.3 verified. Full backend suite: 66 passed. Local image `/health` returned healthy; sampled memory was 115 MiB. A free Neon project and $0 Render service were provisioned in Singapore. Render's first build failed because GitHub `main` at `d79f42d` lacks the local Day 6 Dockerfile. No endpoint is active; protected DB URL, hosted migration, DB/MCP readiness, and host memory checks remain. No paid resource or billing setting was used. |
 | 7 | NOT_STARTED | |
 | 8 | NOT_STARTED | |
 | 9 | NOT_STARTED | |
@@ -44,13 +44,52 @@
 
 ## Ticket log — D5.3
 
-- Status: VERIFIED (ticket); Day 5 remains IN_PROGRESS because the full MCP stdio verification is blocked in this command environment.
+- Status: VERIFIED (ticket and Day 5 gate; subsequent rerun passed).
 - Objective: complete auth/session isolation, CSRF, secure-cookie and public replay simulation boundaries with adversarial tests.
 - Files changed: `backend/tests/test_auth.py`, `backend/tests/test_approvals.py`, `backend/tests/test_mcp_tools.py`, `docs/daily/day-05.md`, `docs/sprint.md`.
 - Implemented: adversarial cases reject expired, revoked and role-tampered sessions; reject a client-supplied role at login; prove CSRF tokens cannot cross sessions; check production Secure/HttpOnly/SameSite cookie flags; confirm demo sessions use distinct scopes and cannot inspect or approve private plans; deny another operator session's plan read; require trusted Origin and session CSRF for approval; and deny direct approved-plan tool invocation without an execution claim, with zero sandbox effects.
 - Commands actually run from `backend`: `.venv\Scripts\python.exe -m ruff check .` passed (temporary directory scan warnings); `.venv\Scripts\python.exe -m ruff format --check .` passed (64 files); `.venv\Scripts\python.exe -m mypy app` passed (40 source files); focused `.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_auth.py tests/test_approvals.py tests/test_mcp_tools.py::test_approved_plan_without_execution_claim_is_denied_without_writes --tb=short` passed (22 tests, one FastAPI telemetry deprecation warning). Full `.venv\Scripts\python.exe -m pytest -o addopts= -q -p no:cacheprovider --tb=no` ran 63 tests: 57 passed and 6 MCP stdio cases failed to create Windows subprocess pipes (`PermissionError` / `WinError 5`). `git -c safe.directory=E:/businessflow-ai -c core.whitespace=cr-at-eol diff --check` passed.
 - Limitations: the six MCP protocol tests could not verify end-to-end stdio behavior in this command environment. The direct database policy test for approval-without-claim passed. No real user data, model calls, email, deployment or billing changes were involved.
-- Next action: D6.1 is queued after the Day 5 MCP protocol gate is rerun successfully in an environment that permits subprocess pipes.
+- Gate follow-up: the MCP stdio suite was rerun with subprocess permission and passed (7 tests); the full Day 5 suite then passed (63 tests). D6.1 is verified in the Day 6 log below.
+
+## Ticket log — D6.1
+
+- Status: VERIFIED
+- Objective: execute an independently approved immutable plan in order under a fenced DB lease, with at most three durable tool attempts and safe receipt reconciliation.
+- Files changed: `backend/app/services/execution.py`, `backend/app/mcp_tools/execution.py`, `backend/app/api/routers/runs.py`, `backend/app/api/schemas/approvals.py`, `backend/tests/test_mcp_tools.py`
+- Implemented: the approver resume route now starts bounded execution only after the durable approval interrupt accepts the committed decision. The coordinator revalidates the private operator and independent approver, plan semantics/hash and exact approval; it acquires/renews a hashed-token lease with a monotonic fence, executes ordered MCP tools, and persists attempt start/outcome. Only transient transport/tool-unavailable failures retry, at most three times. MCP commits a successful attempt with its sandbox effect and receipt. The API reports the resulting status and receipt count.
+- Commands actually run: backend Ruff check and format check passed; mypy passed (43 source files). The full backend suite passed (66 tests). The real MCP integration test confirmed ordered three-step execution and three receipts. A forced transient tool failure stopped at three durable timed-out attempts with zero customer/receipt effects.
+- Limitations: the execution response is synchronous and bounded by three MCP attempts per step. No public demo execution is enabled. A hosted DB/MCP smoke remains D6.4.
+
+## Ticket log — D6.2
+
+- Status: VERIFIED
+- Objective: verify actual sandbox rows, report partial effects, authorize recovery, and record sanitized audit events.
+- Files changed: `backend/app/services/verification.py`, `backend/app/api/schemas/reports.py`, `backend/app/api/routers/runs.py`, `backend/app/db/models.py`, `backend/app/db/session.py`, `backend/migrations/versions/0005_execution_audit.py`, `backend/tests/test_approvals.py`, `backend/tests/test_execution_schema.py`
+- Implemented: `/report` derives effects from existing receipt targets and verifies approved arguments against customer, CRM, and DRAFT outbox rows. The run becomes `COMPLETED` only when every planned step has one matching receipt and actual record. Partial effects remain visible for failed runs. `/audit` returns bounded sanitized history. Approval, execution claim/failure, and verification transitions are recorded. Report GET is read-only; the authorized resume path performs final verification.
+- Migration evidence: `0005_execution_audit` applied to isolated test and loopback local development databases. Local `alembic check` reported no new operations.
+- Tests: report/audit API assertions pass; crash recovery report verifies one customer, one CRM record, one draft, and zero sent email.
+- Limitations: verification is limited to the three sandbox tables and current plan shapes. No external CRM or email service is connected.
+
+## Ticket log — D6.3
+
+- Status: VERIFIED
+- Objective: simulate process loss after a committed business write, recover the unchanged approved plan, and reject stale workers.
+- Files changed: `backend/app/services/execution.py`, `backend/app/mcp_tools/execution.py`, `backend/tests/test_mcp_tools.py`
+- Implemented: an expired execution lease can be reclaimed only under the same active private actors, approval, plan version, and digest. Reclaim increments the fencing counter and retry cycle. Stale STARTED attempts reconcile against committed receipts; completed effects reuse matching receipts. The MCP transaction now updates the current started attempt across retry cycles. Stale invocations with the prior fence are denied.
+- Evidence: the crash-injection integration test commits the customer, stops before CRM, expires only its synthetic lease, recovers via the real MCP stdio tools, and verifies one customer, one CRM row, one DRAFT, a new fence, and stale-worker denial. The final full backend suite passed (66 tests).
+- Limitations: crash injection is test-only. Recovery is an authorized request, not a background worker; no cross-system exactly-once claim is made.
+
+## Ticket log — D6.4
+
+- Status: BLOCKED (hosted deployment); local container subtask VERIFIED
+- Objective: build an early backend image and verify a minimal smoke path within the free-only boundary.
+- Files changed: `Dockerfile`, `.dockerignore`, `backend/app/core/config.py`, `backend/migrations/env.py`
+- Implemented: Python 3.12 backend image defaults to `APP_ENV=production`, runs as a non-root user with one Uvicorn worker, and excludes `.env`, virtual environments, tests, and generated files from its build context. A hosted Alembic target is limited to TLS-protected Neon hosts and acquires a transaction advisory lock before upgrading.
+- Commands actually run: `docker build --tag businessflow-ai:day6 .` passed. The first health request preceded Uvicorn startup and the connection closed; after startup, a retry returned `{"status":"healthy"}`. Docker sampled 115 MiB. The disposable container was removed after the check.
+- Blocker: the Render service's first build failed because its GitHub `main` source at `d79f42d` has no `Dockerfile`; the Day 6 changes are still local. The Neon project exists, but its connection string is not configured in Render. No app endpoint is active and no billing setting changed. Container `/ready`, database access, and MCP subprocess connectivity were verified separately by isolated PostgreSQL/MCP integration tests, not inside the container.
+- Safety change: `DATABASE_TARGET=hosted` allows migrations only to TLS-protected Neon hosts, and the Alembic upgrade transaction obtains a database advisory lock. Ruff and mypy passed for these two files; no hosted migration was run.
+- Next action: commit and push the Day 6 code so Render can build it, configure Neon as a protected `DATABASE_URL`, run the hosted migration, then verify `/ready`, MCP subprocess connectivity, and memory. Day 6 remains IN_PROGRESS; Day 7 has not started.
 
 ## Ticket log — D4.1
 

@@ -29,6 +29,7 @@ def test_execution_migration_created_expected_tables() -> None:
         "email_outbox",
         "step_attempts",
         "tool_receipts",
+        "audit_events",
     } <= tables
 
 

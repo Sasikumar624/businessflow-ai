@@ -1,0 +1,244 @@
+"""Verify committed sandbox effects and build deterministic run reports."""
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import (
+    AuditEvent,
+    CrmRecord,
+    Customer,
+    EmailOutbox,
+    ExecutionClaim,
+    Run,
+    RunPlan,
+    StepAttempt,
+    ToolReceipt,
+    UserSession,
+)
+from app.schemas.planning import (
+    CreateCustomerArguments,
+    DraftWelcomeEmailArguments,
+    NormalizedRequest,
+    ProposedPlan,
+    UpsertCrmArguments,
+)
+from app.services.policy import validate_plan_semantics
+
+EXPECTED_TABLES = {
+    "create_customer": "customers",
+    "upsert_crm": "crm_records",
+    "draft_welcome_email": "email_outbox",
+}
+
+
+@dataclass(frozen=True)
+class RunReportData:
+    """Deterministic run status and effect counts from persisted evidence."""
+
+    run_id: UUID
+    status: str
+    mode: str
+    verification_passed: bool
+    customers_created: int
+    crm_records_written: int
+    email_drafts_created: int
+    emails_sent: int
+    receipt_count: int
+    attempt_count: int
+    failure_code: str | None
+
+
+async def verify_and_report_run(
+    session: AsyncSession,
+    *,
+    run_id: UUID,
+    actor_session_id: UUID,
+    finalize: bool = True,
+) -> RunReportData:
+    """Verify current receipts against actual rows, and complete only on full evidence."""
+    run = await session.scalar(select(Run).where(Run.id == run_id).with_for_update())
+    if run is None:
+        raise ValueError("Run is unavailable")
+    plan = await session.scalar(
+        select(RunPlan).where(
+            RunPlan.run_id == run_id,
+            RunPlan.plan_version == run.current_plan_version,
+        )
+    )
+    if plan is None:
+        raise ValueError("Run plan is unavailable")
+    receipts = list(
+        await session.scalars(
+            select(ToolReceipt).where(
+                ToolReceipt.run_id == run_id,
+                ToolReceipt.plan_version == plan.plan_version,
+            )
+        )
+    )
+    attempts = list(
+        await session.scalars(
+            select(StepAttempt).where(
+                StepAttempt.run_id == run_id,
+                StepAttempt.plan_version == plan.plan_version,
+            )
+        )
+    )
+    complete = False
+    if run.status == "EXECUTING":
+        complete = await _all_effects_match(session, run_id=run_id, plan=plan, receipts=receipts)
+        if finalize:
+            if complete:
+                run.status = "COMPLETED"
+                run.failure_stage = None
+                run.failure_code = None
+            else:
+                run.status = "FAILED"
+                run.failure_stage = "verify"
+                run.failure_code = "verification_failed"
+            claim = await session.scalar(
+                select(ExecutionClaim).where(ExecutionClaim.run_id == run_id).with_for_update()
+            )
+            if claim is not None:
+                claim.lease_expires_at = datetime.now(UTC)
+            session.add(
+                AuditEvent(
+                    run_id=run.id,
+                    actor_session_id=actor_session_id,
+                    event_type="verification_passed" if complete else "verification_failed",
+                    metadata_json={"receipt_count": len(receipts), "attempt_count": len(attempts)},
+                )
+            )
+            await session.commit()
+    counts = await _verified_effect_counts(session, receipts)
+    return RunReportData(
+        run_id=run.id,
+        status=run.status,
+        mode=run.mode,
+        verification_passed=complete
+        or (
+            run.status == "COMPLETED"
+            and await _all_effects_match(session, run_id=run_id, plan=plan, receipts=receipts)
+        ),
+        customers_created=counts[0],
+        crm_records_written=counts[1],
+        email_drafts_created=counts[2],
+        emails_sent=0,
+        receipt_count=len(receipts),
+        attempt_count=len(attempts),
+        failure_code=run.failure_code,
+    )
+
+
+async def _all_effects_match(
+    session: AsyncSession,
+    *,
+    run_id: UUID,
+    plan: RunPlan,
+    receipts: list[ToolReceipt],
+) -> bool:
+    """Require one digest-bound receipt and matching business row for every plan step."""
+    try:
+        request = NormalizedRequest.model_validate(plan.normalized_request)
+        proposed = ProposedPlan.model_validate(plan.plan_json)
+        validate_plan_semantics(request, proposed)
+    except ValueError:
+        return False
+    if len(receipts) != len(proposed.steps) or len({r.step_id for r in receipts}) != len(receipts):
+        return False
+    by_step = {receipt.step_id: receipt for receipt in receipts}
+    for step in proposed.steps:
+        receipt = by_step.get(step.step_id)
+        expected_hash = hashlib.sha256(
+            json.dumps(
+                step.arguments.model_dump(mode="json"),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).digest()
+        if (
+            receipt is None
+            or receipt.record_table != EXPECTED_TABLES[step.step_id]
+            or receipt.arguments_hash != expected_hash
+            or receipt.idempotency_key != f"{run_id}:{plan.plan_version}:{step.step_id}"
+        ):
+            return False
+        if step.step_id == "create_customer":
+            customer = await session.get(Customer, receipt.record_id)
+            args_customer = step.arguments
+            if (
+                not isinstance(args_customer, CreateCustomerArguments)
+                or customer is None
+                or customer.scope_id
+                != await session.scalar(
+                    select(UserSession.scope_id)
+                    .join(Run, Run.session_id == UserSession.id)
+                    .where(Run.id == run_id)
+                )
+                or customer.company_name != args_customer.company_name
+                or customer.contact_name != args_customer.contact_name
+                or customer.contact_email != args_customer.contact_email
+            ):
+                return False
+        elif step.step_id == "upsert_crm":
+            crm = await session.get(CrmRecord, receipt.record_id)
+            args_crm = step.arguments
+            if (
+                not isinstance(args_crm, UpsertCrmArguments)
+                or crm is None
+                or crm.status != "ONBOARDED"
+            ):
+                return False
+            customer = await session.get(Customer, crm.customer_id)
+            if (
+                customer is None
+                or customer.scope_id
+                != await session.scalar(
+                    select(UserSession.scope_id)
+                    .join(Run, Run.session_id == UserSession.id)
+                    .where(Run.id == run_id)
+                )
+                or customer.contact_email != args_crm.contact_email
+                or crm.fields.get("contact_email") != args_crm.contact_email
+            ):
+                return False
+        else:
+            draft = await session.get(EmailOutbox, receipt.record_id)
+            args_email = step.arguments
+            if (
+                not isinstance(args_email, DraftWelcomeEmailArguments)
+                or draft is None
+                or draft.run_id != run_id
+                or draft.plan_version != plan.plan_version
+                or draft.step_id != step.step_id
+                or draft.status != "DRAFT"
+                or draft.recipient != args_email.contact_email
+                or draft.subject != args_email.subject
+                or draft.body != args_email.body
+            ):
+                return False
+    return True
+
+
+async def _verified_effect_counts(
+    session: AsyncSession, receipts: list[ToolReceipt]
+) -> tuple[int, int, int]:
+    """Count only receipt targets that still exist in the sandbox tables."""
+    counts = {"customers": 0, "crm_records": 0, "email_outbox": 0}
+    for receipt in receipts:
+        customer = await session.get(Customer, receipt.record_id)
+        crm = await session.get(CrmRecord, receipt.record_id)
+        draft = await session.get(EmailOutbox, receipt.record_id)
+        if receipt.record_table == "customers" and customer is not None:
+            counts["customers"] += 1
+        elif receipt.record_table == "crm_records" and crm is not None:
+            counts["crm_records"] += 1
+        elif receipt.record_table == "email_outbox" and draft is not None:
+            counts["email_outbox"] += 1
+    return counts["customers"], counts["crm_records"], counts["email_outbox"]

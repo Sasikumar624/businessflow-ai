@@ -1,0 +1,16 @@
+.git
+.env
+.venv
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/node_modules
+frontend/out
+frontend/.next
+backend/tests
+backend/.pip-tmp
+backend/pytest-cache-files-*
+docs
+*.log

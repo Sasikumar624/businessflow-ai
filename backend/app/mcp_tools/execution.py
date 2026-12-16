@@ -243,8 +243,19 @@ async def execute_approved_step(
         effect_metadata={"status": "DRAFT" if tool == "draft_welcome_email" else "SUCCEEDED"},
     )
     session.add(receipt)
-    session.add(
-        StepAttempt(
+    attempt = await session.scalar(
+        select(StepAttempt)
+        .where(
+            StepAttempt.run_id == invocation.run_id,
+            StepAttempt.plan_version == invocation.plan_version,
+            StepAttempt.step_id == step_id,
+            StepAttempt.outcome == "STARTED",
+        )
+        .order_by(StepAttempt.cycle.desc(), StepAttempt.attempt_number.desc())
+        .with_for_update()
+    )
+    if attempt is None:
+        attempt = StepAttempt(
             run_id=invocation.run_id,
             plan_version=invocation.plan_version,
             step_id=step_id,
@@ -254,7 +265,11 @@ async def execute_approved_step(
             started_at=now,
             finished_at=now,
         )
-    )
+        session.add(attempt)
+    else:
+        attempt.outcome = "SUCCEEDED"
+        attempt.error_code = None
+        attempt.finished_at = now
     await session.flush()
     return _receipt_result(receipt)
 

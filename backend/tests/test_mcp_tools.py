@@ -17,6 +17,7 @@ from app.agent.graph import canonical_plan_hash
 from app.core.config import get_settings
 from app.db.models import (
     Approval,
+    AuditEvent,
     CrmRecord,
     Customer,
     EmailOutbox,
@@ -32,7 +33,9 @@ from app.db.session import database
 from app.mcp_tools.client import McpToolCallError, McpToolClient
 from app.mcp_tools.contracts import ToolInvocation
 from app.mcp_tools.execution import ToolExecutionDenied, execute_approved_step
-from app.schemas.planning import CreateCustomerArguments, NormalizedRequest
+from app.schemas.planning import CreateCustomerArguments, NormalizedRequest, UpsertCrmArguments
+from app.services.execution import execute_approved_run
+from app.services.verification import verify_and_report_run
 from tests.conftest import run_db
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -64,6 +67,77 @@ def test_stdio_tools_execute_exact_approved_plan_and_save_draft_only() -> None:
     try:
         result = run_db(_call_three_tools(fixture))
         assert result == ("create_customer", "upsert_crm", "draft_welcome_email", 1, 1, 1, 3)
+    finally:
+        run_db(_remove_execution_fixture(fixture))
+
+
+def test_approved_run_executes_in_order_with_durable_attempts_and_claim() -> None:
+    """The coordinator claims an approved run and uses real MCP for all plan steps."""
+    fixture = run_db(
+        _seed_execution_fixture(approved=True, with_claim=False, run_status="WAITING_APPROVAL")
+    )
+    try:
+        result = run_db(_execute_fixture(fixture))
+        assert result == ("EXECUTING", 3, 3, ("SUCCEEDED", "SUCCEEDED", "SUCCEEDED"))
+    finally:
+        run_db(_remove_execution_fixture(fixture))
+
+
+def test_crash_after_committed_customer_resumes_from_receipt_without_duplicate() -> None:
+    """A restarted executor reuses the first committed receipt under a new fence."""
+    fixture = run_db(
+        _seed_execution_fixture(approved=True, with_claim=False, run_status="WAITING_APPROVAL")
+    )
+    created_clients = 0
+
+    class CrashClient(McpToolClient):
+        async def __aenter__(self) -> "CrashClient":
+            raise RuntimeError("simulated process exit")
+
+    def client_factory(*, database_url: str, invocation: ToolInvocation) -> McpToolClient:
+        nonlocal created_clients
+        created_clients += 1
+        if created_clients == 2:
+            return CrashClient(database_url=database_url, invocation=invocation)
+        return McpToolClient(database_url=database_url, invocation=invocation)
+
+    try:
+        with pytest.raises(RuntimeError, match="simulated process exit"):
+            run_db(_execute_fixture_with_factory(fixture, client_factory))
+        run_db(_expire_fixture_lease(fixture))
+        report = run_db(_recover_and_verify_fixture(fixture))
+        assert report == ("COMPLETED", 1, 1, 1, "SUCCEEDED", 2, True, True)
+    finally:
+        run_db(_remove_execution_fixture(fixture))
+
+
+def test_transient_tool_failure_stops_after_three_durable_attempts() -> None:
+    """The coordinator retries only transient errors and persists its hard cap."""
+    fixture = run_db(
+        _seed_execution_fixture(approved=True, with_claim=False, run_status="WAITING_APPROVAL")
+    )
+
+    class UnavailableClient(McpToolClient):
+        async def __aenter__(self) -> "UnavailableClient":
+            return self
+
+        async def __aexit__(self, exc_type: object, exc: object, traceback: object) -> None:
+            del exc_type, exc, traceback
+
+        async def call_tool(self, name: str, arguments: dict[str, str]):
+            del name, arguments
+            raise McpToolCallError("tool_unavailable")
+
+    async def no_sleep(_: float) -> None:
+        return None
+
+    try:
+        result, counts, status = run_db(
+            _execute_unavailable_fixture(fixture, UnavailableClient, no_sleep)
+        )
+        assert result == ("FAILED", "tool_unavailable", 3, ("TIMED_OUT",) * 3)
+        assert counts == (0, 0, 3)
+        assert status == "FAILED"
     finally:
         run_db(_remove_execution_fixture(fixture))
 
@@ -132,7 +206,12 @@ def test_stdio_unknown_protocol_tool_is_denied_without_writes() -> None:
         run_db(_remove_execution_fixture(fixture))
 
 
-async def _seed_execution_fixture(*, approved: bool, with_claim: bool = True) -> ExecutionFixture:
+async def _seed_execution_fixture(
+    *,
+    approved: bool,
+    with_claim: bool = True,
+    run_status: str = "EXECUTING",
+) -> ExecutionFixture:
     """Seed an isolated private requester, approver, executing run, plan and claim."""
     scope_id = uuid4()
     run_id = uuid4()
@@ -222,7 +301,7 @@ async def _seed_execution_fixture(*, approved: bool, with_claim: bool = True) ->
             Run(
                 id=run_id,
                 session_id=requester_session_id,
-                status="EXECUTING",
+                status=run_status,
                 mode="replay",
                 current_plan_version=1,
             )
@@ -278,6 +357,151 @@ async def _seed_execution_fixture(*, approved: bool, with_claim: bool = True) ->
         requester_user_id=requester_user_id,
         approver_user_id=approver_user_id,
     )
+
+
+async def _execute_fixture(fixture: ExecutionFixture) -> tuple[str, int, int, tuple[str, ...]]:
+    """Execute one authorized fixture through the coordinator and real stdio server."""
+    async with database.session_factory() as session:
+        result = await execute_approved_run(
+            session,
+            run_id=fixture.run_id,
+            operator_session_id=fixture.requester_session_id,
+            approver_session_id=fixture.approver_session_id,
+            approver_user_id=fixture.approver_user_id,
+            plan_version=1,
+            plan_hash=fixture.invocation.plan_hash,
+        )
+        attempts = list(
+            await session.scalars(
+                select(StepAttempt)
+                .where(StepAttempt.run_id == fixture.run_id)
+                .order_by(StepAttempt.step_id)
+            )
+        )
+        receipts = list(
+            await session.scalars(select(ToolReceipt).where(ToolReceipt.run_id == fixture.run_id))
+        )
+        run = await session.get(Run, fixture.run_id)
+        assert run is not None
+        return (
+            result.status,
+            len(receipts),
+            len(attempts),
+            tuple(attempt.outcome for attempt in attempts),
+        )
+
+
+async def _execute_fixture_with_factory(
+    fixture: ExecutionFixture,
+    client_factory: object,
+) -> None:
+    """Run with a test-only client factory to inject a process crash."""
+    async with database.session_factory() as session:
+        await execute_approved_run(
+            session,
+            run_id=fixture.run_id,
+            operator_session_id=fixture.requester_session_id,
+            approver_session_id=fixture.approver_session_id,
+            approver_user_id=fixture.approver_user_id,
+            plan_version=1,
+            plan_hash=fixture.invocation.plan_hash,
+            client_factory=client_factory,  # type: ignore[arg-type]
+        )
+
+
+async def _execute_unavailable_fixture(
+    fixture: ExecutionFixture,
+    client_factory: type[McpToolClient],
+    sleep: object,
+) -> tuple[tuple[str, str | None, int, tuple[str, ...]], tuple[int, int, int], str]:
+    """Drive repeated transient MCP errors through the bounded retry path."""
+    async with database.session_factory() as session:
+        result = await execute_approved_run(
+            session,
+            run_id=fixture.run_id,
+            operator_session_id=fixture.requester_session_id,
+            approver_session_id=fixture.approver_session_id,
+            approver_user_id=fixture.approver_user_id,
+            plan_version=1,
+            plan_hash=fixture.invocation.plan_hash,
+            client_factory=client_factory,
+            sleep=sleep,  # type: ignore[arg-type]
+        )
+        attempts = list(
+            await session.scalars(select(StepAttempt).where(StepAttempt.run_id == fixture.run_id))
+        )
+        run = await session.get(Run, fixture.run_id)
+        assert run is not None
+        return (
+            (result.status, result.failure_code, len(attempts), tuple(a.outcome for a in attempts)),
+            await _sandbox_counts(fixture),
+            run.status,
+        )
+
+
+async def _expire_fixture_lease(fixture: ExecutionFixture) -> None:
+    """Expire only the unique synthetic fixture's claim to model process loss."""
+    async with database.session_factory() as session, session.begin():
+        claim = await session.get(ExecutionClaim, fixture.run_id)
+        assert claim is not None
+        claim.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+
+
+async def _recover_and_verify_fixture(
+    fixture: ExecutionFixture,
+) -> tuple[str, int, int, int, str, int, bool, bool]:
+    """Resume the same approved plan, reusing receipts and checking actual rows."""
+    async with database.session_factory() as session:
+        await execute_approved_run(
+            session,
+            run_id=fixture.run_id,
+            operator_session_id=fixture.requester_session_id,
+            approver_session_id=fixture.approver_session_id,
+            approver_user_id=fixture.approver_user_id,
+            plan_version=1,
+            plan_hash=fixture.invocation.plan_hash,
+            recovery=True,
+        )
+        stale_worker_denied = False
+        try:
+            await execute_approved_step(
+                session,
+                invocation=fixture.invocation,
+                tool="upsert_crm",
+                arguments=UpsertCrmArguments(contact_email=CONTACT_EMAIL),
+            )
+        except ToolExecutionDenied as error:
+            stale_worker_denied = error.code == "execution_not_authorized"
+        report = await verify_and_report_run(
+            session,
+            run_id=fixture.run_id,
+            actor_session_id=fixture.approver_session_id,
+        )
+        first_attempt = await session.scalar(
+            select(StepAttempt).where(
+                StepAttempt.run_id == fixture.run_id,
+                StepAttempt.step_id == "create_customer",
+                StepAttempt.cycle == 1,
+            )
+        )
+        claim = await session.get(ExecutionClaim, fixture.run_id)
+        recovery_event = await session.scalar(
+            select(AuditEvent).where(
+                AuditEvent.run_id == fixture.run_id,
+                AuditEvent.event_type == "verification_passed",
+            )
+        )
+        assert first_attempt is not None and claim is not None
+        return (
+            report.status,
+            report.customers_created,
+            report.crm_records_written,
+            report.email_drafts_created,
+            first_attempt.outcome,
+            claim.fencing_counter,
+            recovery_event is not None,
+            stale_worker_denied,
+        )
 
 
 async def _call_three_tools(fixture: ExecutionFixture) -> tuple[str, str, str, int, int, int, int]:
@@ -498,6 +722,7 @@ async def _remove_execution_fixture(fixture: ExecutionFixture) -> None:
     """Delete only this test's synthetic records after the integration assertion."""
     async with database.session_factory() as session, session.begin():
         await session.execute(delete(ToolReceipt).where(ToolReceipt.run_id == fixture.run_id))
+        await session.execute(delete(AuditEvent).where(AuditEvent.run_id == fixture.run_id))
         await session.execute(delete(StepAttempt).where(StepAttempt.run_id == fixture.run_id))
         await session.execute(delete(EmailOutbox).where(EmailOutbox.run_id == fixture.run_id))
         await session.execute(delete(CrmRecord).where(CrmRecord.scope_id == fixture.scope_id))

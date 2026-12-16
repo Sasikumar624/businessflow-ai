@@ -2,10 +2,10 @@
 
 import hmac
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,19 +18,111 @@ from app.api.schemas.approvals import (
     ApprovalResumeResponse,
     PlanPreview,
 )
+from app.api.schemas.reports import AuditEventResponse, EffectCounts, RunReport
 from app.core.config import get_settings
 from app.core.errors import ApiError
-from app.db.models import Approval, Customer, Run, RunPlan, UserSession
+from app.db.models import Approval, AuditEvent, Customer, Run, RunPlan, UserSession
 from app.db.session import get_db_session
 from app.llm.base import ProviderResult
 from app.llm.errors import PlannerError, PlannerSemanticError
 from app.schemas.planning import NormalizedRequest, ProposedPlan
+from app.services.execution import ExecutionConflictError, execute_approved_run
 from app.services.policy import validate_plan_semantics
 from app.services.runs import RunStateConflictError, RunUnavailableError, resume_approved_run
+from app.services.verification import verify_and_report_run
 
 router = APIRouter(prefix="/api/v1/runs", tags=["runs"])
 DbSession = Annotated[AsyncSession, Depends(get_db_session)]
 CurrentAuth = Annotated[AuthContext, Depends(get_auth_context)]
+
+
+@router.get("/{run_id}/report", response_model=RunReport)
+async def run_report(run_id: UUID, auth: CurrentAuth, db: DbSession) -> RunReport:
+    """Return only persisted sandbox effects and complete an executing run after verification."""
+    run = await _accessible_run(db, run_id=run_id, auth=auth)
+    if run.current_plan_version is None:
+        return RunReport(
+            run_id=run.id,
+            status=cast(
+                Literal[
+                    "QUEUED",
+                    "PLANNING",
+                    "NEEDS_INPUT",
+                    "WAITING_APPROVAL",
+                    "EXECUTING",
+                    "COMPLETED",
+                    "REJECTED",
+                    "FAILED",
+                ],
+                run.status,
+            ),
+            mode=cast(Literal["live", "replay"], run.mode),
+            verification_passed=False,
+            effects=EffectCounts(
+                customers_created=0,
+                crm_records_written=0,
+                email_drafts_created=0,
+                emails_sent=0,
+            ),
+            receipt_count=0,
+            attempt_count=0,
+            failure_code=run.failure_code,
+        )
+    data = await verify_and_report_run(
+        db, run_id=run.id, actor_session_id=auth.session.id, finalize=False
+    )
+    return RunReport(
+        run_id=data.run_id,
+        status=cast(
+            Literal[
+                "QUEUED",
+                "PLANNING",
+                "NEEDS_INPUT",
+                "WAITING_APPROVAL",
+                "EXECUTING",
+                "COMPLETED",
+                "REJECTED",
+                "FAILED",
+            ],
+            data.status,
+        ),
+        mode=cast(Literal["live", "replay"], data.mode),
+        verification_passed=data.verification_passed,
+        effects=EffectCounts(
+            customers_created=data.customers_created,
+            crm_records_written=data.crm_records_written,
+            email_drafts_created=data.email_drafts_created,
+        ),
+        receipt_count=data.receipt_count,
+        attempt_count=data.attempt_count,
+        failure_code=data.failure_code,
+    )
+
+
+@router.get("/{run_id}/audit", response_model=list[AuditEventResponse])
+async def run_audit(
+    run_id: UUID,
+    auth: CurrentAuth,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[AuditEventResponse]:
+    """Return a bounded, scoped audit history without request text or credentials."""
+    await _accessible_run(db, run_id=run_id, auth=auth)
+    events = await db.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.run_id == run_id)
+        .order_by(AuditEvent.created_at.desc())
+        .limit(limit)
+    )
+    return [
+        AuditEventResponse(
+            id=event.id,
+            event_type=event.event_type,
+            metadata=event.metadata_json,
+            created_at=event.created_at,
+        )
+        for event in events
+    ]
 
 
 @router.get("/{run_id}/plan", response_model=PlanPreview)
@@ -96,52 +188,97 @@ async def resume_run(
     if owner is None:
         raise ApiError(404, "run_unavailable", "The run is unavailable.")
     settings = get_settings()
-    if not settings.database_url:
-        raise ApiError(503, "checkpoint_unavailable", "Workflow checkpoint storage is unavailable.")
-
-    async def duplicate_lookup(scope_id: UUID, email: str) -> bool:
-        return (
-            await db.scalar(
-                select(Customer.id).where(
-                    Customer.scope_id == scope_id,
-                    Customer.contact_email == email,
+    approval_id: UUID
+    try:
+        if run.status == "EXECUTING" or (run.status == "FAILED" and run.failure_stage == "execute"):
+            approval = await db.scalar(
+                select(Approval).where(
+                    Approval.run_id == run.id,
+                    Approval.plan_version == payload.plan_version,
+                    Approval.decision == "APPROVED",
+                    Approval.simulated.is_(False),
                 )
             )
-        ) is not None
-
-    async def planner(_: NormalizedRequest) -> ProviderResult:
-        raise PlannerError("Planning is not part of an approval resume")
-
-    try:
-        async with open_postgres_checkpointer(settings.database_url) as checkpointer:
-            graph = build_planning_graph(
-                expected_scope_id=owner.scope_id,
-                expected_mode=run.mode,  # type: ignore[arg-type]
-                duplicate_email_lookup=duplicate_lookup,
-                planner=planner,
-                checkpointer=checkpointer,
-            )
-            result = await resume_approved_run(
+            if approval is None:
+                raise ExecutionConflictError("The committed approval is unavailable")
+            approval_id = approval.id
+            execution = await execute_approved_run(
                 db,
-                session_id=auth.session.id,
-                user_id=auth.user.id,
                 run_id=run.id,
+                operator_session_id=owner.id,
+                approver_session_id=auth.session.id,
+                approver_user_id=auth.user.id,
                 plan_version=payload.plan_version,
                 plan_hash=payload.plan_hash,
-                graph=graph,
+                recovery=True,
             )
+        else:
+            if not settings.database_url:
+                raise ApiError(
+                    503, "checkpoint_unavailable", "Workflow checkpoint storage is unavailable."
+                )
+
+            async def duplicate_lookup(scope_id: UUID, email: str) -> bool:
+                return (
+                    await db.scalar(
+                        select(Customer.id).where(
+                            Customer.scope_id == scope_id,
+                            Customer.contact_email == email,
+                        )
+                    )
+                ) is not None
+
+            async def planner(_: NormalizedRequest) -> ProviderResult:
+                raise PlannerError("Planning is not part of an approval resume")
+
+            async with open_postgres_checkpointer(settings.database_url) as checkpointer:
+                graph = build_planning_graph(
+                    expected_scope_id=owner.scope_id,
+                    expected_mode=run.mode,  # type: ignore[arg-type]
+                    duplicate_email_lookup=duplicate_lookup,
+                    planner=planner,
+                    checkpointer=checkpointer,
+                )
+                result = await resume_approved_run(
+                    db,
+                    session_id=auth.session.id,
+                    user_id=auth.user.id,
+                    run_id=run.id,
+                    plan_version=payload.plan_version,
+                    plan_hash=payload.plan_hash,
+                    graph=graph,
+                )
+                approval_id = UUID(str(result["approval_id"]))
+            execution = await execute_approved_run(
+                db,
+                run_id=run.id,
+                operator_session_id=owner.id,
+                approver_session_id=auth.session.id,
+                approver_user_id=auth.user.id,
+                plan_version=payload.plan_version,
+                plan_hash=payload.plan_hash,
+            )
+        report = await verify_and_report_run(
+            db,
+            run_id=run.id,
+            actor_session_id=auth.session.id,
+        )
     except RunUnavailableError as error:
         raise ApiError(404, "run_unavailable", "The run is unavailable.") from error
     except RunStateConflictError as error:
         raise ApiError(409, "approval_resume_conflict", str(error)) from error
+    except ExecutionConflictError as error:
+        raise ApiError(409, "execution_conflict", str(error)) from error
     return ApprovalResumeResponse(
         run_id=run.id,
         plan_version=payload.plan_version,
         plan_hash=payload.plan_hash,
-        approval_id=UUID(str(result["approval_id"])),
-        status="WAITING_APPROVAL",
+        approval_id=approval_id,
+        status=cast(Literal["EXECUTING", "COMPLETED", "FAILED"], report.status),
         approval_committed=True,
-        execution_started=False,
+        execution_started=True,
+        receipt_count=len(execution.receipts),
+        failure_code=execution.failure_code,
     )
 
 
@@ -190,6 +327,14 @@ async def _decide(
         decided_at=datetime.now(UTC),
     )
     db.add(approval)
+    db.add(
+        AuditEvent(
+            run_id=run.id,
+            actor_session_id=auth.session.id,
+            event_type="approval_recorded" if decision == "APPROVED" else "run_rejected",
+            metadata_json={"decision": decision, "plan_version": plan.plan_version},
+        )
+    )
     if decision == "REJECTED":
         run.status = "REJECTED"
     await db.commit()
