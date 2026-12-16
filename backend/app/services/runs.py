@@ -9,8 +9,9 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.checkpoints import checkpoint_config, invoke_checkpointed_graph
+from app.agent.graph import canonical_plan_hash
 from app.agent.state import AgentState
-from app.db.models import Run, User, UserSession
+from app.db.models import Run, RunPlan, User, UserSession
 from app.schemas.planning import OnboardingInput
 
 
@@ -122,6 +123,44 @@ async def plan_or_replan_run(
     current_run.status = result["status"]
     current_run.failure_stage = result.get("failure_stage")
     current_run.failure_code = result.get("failure_code")
+    if result["status"] == "WAITING_APPROVAL":
+        normalized = result.get("normalized_request")
+        plan = result.get("plan")
+        plan_hash = result.get("plan_hash")
+        if (
+            not isinstance(normalized, dict)
+            or not isinstance(plan, dict)
+            or not isinstance(plan_hash, str)
+        ):
+            current_run.status = "FAILED"
+            current_run.failure_stage = "persist_plan"
+            current_run.failure_code = "plan_state_invalid"
+            await session.commit()
+            raise RunStateConflictError("The planned run could not be persisted")
+        expected_hash = canonical_plan_hash(
+            run_id=str(current_run.id),
+            plan_version=next_version,
+            normalized_request=normalized,
+            plan=plan,
+        )
+        if expected_hash != plan_hash:
+            current_run.status = "FAILED"
+            current_run.failure_stage = "persist_plan"
+            current_run.failure_code = "plan_digest_mismatch"
+            await session.commit()
+            raise RunStateConflictError("The planned run could not be persisted")
+        session.add(
+            RunPlan(
+                run_id=current_run.id,
+                plan_version=next_version,
+                normalized_request=normalized,
+                plan_json=plan,
+                plan_hash=bytes.fromhex(plan_hash),
+                mode=current_run.mode,
+                model=result.get("model"),
+                prompt_version=result.get("prompt_version"),
+            )
+        )
     await session.commit()
     return result
 

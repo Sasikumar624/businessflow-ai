@@ -12,7 +12,7 @@
 | 2 | VERIFIED | D2.1–D2.4 and Day 2 exit gate verified. Synthetic live plan passed semantic validation with ordered expected actions. |
 | 3 | VERIFIED | D3.1–D3.3 and Day 3 exit gate verified: persisted planning state restored in a separate Python process; corrections increment plan versions; unauthorized checkpoint reads are denied. |
 | 4 | VERIFIED | D4.1 schema/migration, D4.2 authorized MCP stdio tools, and D4.3 retry/conflict/concurrency/unknown-tool integration cases passed. |
-| 5 | NOT_STARTED | |
+| 5 | IN_PROGRESS | D5.1 exact-plan preview and approve/reject API implemented. Focused PostgreSQL approval and planning tests pass; full suite is blocked by Windows subprocess `WinError 5` in existing MCP stdio tests. D5.2 and Day 5 exit gate remain open. |
 | 6 | NOT_STARTED | |
 | 7 | NOT_STARTED | |
 | 8 | NOT_STARTED | |
@@ -20,6 +20,17 @@
 | 10 | NOT_STARTED | |
 
 ## Ticket log
+
+## Ticket log — D5.1
+
+- Status: VERIFIED (ticket); Day 5 remains IN_PROGRESS.
+- Objective: persist the canonical plan, show the exact version/hash-bound preview, and accept independent private approver decisions with stale-plan protection.
+- Files changed: `backend/app/services/runs.py`, `backend/app/api/routers/runs.py`, `backend/app/api/schemas/approvals.py`, `backend/app/main.py`, `backend/tests/test_approvals.py`, `backend/tests/test_run_planning.py`, `docs/daily/day-05.md`, `docs/sprint.md`.
+- Implemented: successful graph plans are re-hashed and saved as immutable `RunPlan` records alongside the waiting run state. `GET /api/v1/runs/{run_id}/plan` returns the stored normalized request, ordered plan, mode and digest after policy/digest revalidation. `POST .../approve` and `POST .../reject` require exact current version/hash, a private approver identity distinct from the requester, exact Origin and session CSRF; both lock the run and plan while recording an immutable decision. Rejection changes status to `REJECTED`; approval remains `WAITING_APPROVAL` until D5.2 adds authorized resume. Demo sessions cannot inspect private plans or decide them. The API itself performs no business-table writes.
+- Commands actually run from `backend`: `.venv\Scripts\python.exe -m ruff check .` passed (Ruff reported access-denied warnings scanning temporary directories); `.venv\Scripts\python.exe -m ruff format --check .` passed (63 files); `.venv\Scripts\python.exe -m mypy app` passed (40 source files); `.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_approvals.py tests/test_run_planning.py --tb=short` passed (5 tests, one FastAPI telemetry deprecation warning). From repository root, `git -c safe.directory=E:/businessflow-ai diff --check` passed.
+- Full-suite evidence: `.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --tb=short` ran 48 tests: 42 passed and 6 existing MCP stdio cases failed because Windows subprocess pipes could not start in this command environment (`PermissionError` / `WinError 5`). An initial run also exposed a run-planning fixture cleanup that did not remove the newly persisted immutable plan rows; that fixture now removes those rows and passes in the focused run. A complete full-suite run remains blocked by MCP subprocess permissions.
+- Limitations: approval is durable but does not resume the graph or execute tools; the run stays waiting after approval, by design for D5.2. Demo approval simulation is not enabled here. No LLM call, email, deployment, billing change, or business-table write occurred.
+- Next action: D5.2 is next; implement durable graph interrupt/resume and pass trusted approval references after the decision commit. Day 5 exit gate is not yet complete.
 
 ## Ticket log — D4.1
 

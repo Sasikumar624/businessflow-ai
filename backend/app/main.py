@@ -9,6 +9,7 @@ from starlette import status
 from starlette.middleware.cors import CORSMiddleware
 
 from app.api.routers.auth import router as auth_router
+from app.api.routers.runs import router as runs_router
 from app.core.config import get_settings
 from app.core.errors import ApiError
 from app.db.session import database
@@ -36,6 +37,7 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-CSRF-Token"],
 )
 app.include_router(auth_router)
+app.include_router(runs_router)
 
 
 @app.exception_handler(ApiError)

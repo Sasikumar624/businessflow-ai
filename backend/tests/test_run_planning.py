@@ -10,7 +10,7 @@ from langgraph.graph.state import CompiledStateGraph
 from app.agent.checkpoints import open_postgres_checkpointer
 from app.agent.graph import build_planning_graph
 from app.agent.state import AgentState
-from app.db.models import Run, UserSession
+from app.db.models import Run, RunPlan, UserSession
 from app.db.session import database
 from app.llm.base import ProviderResult
 from app.llm.replay import ReplayPlanner
@@ -157,6 +157,9 @@ def test_replan_versions_and_checkpoint_reads_are_session_scoped() -> None:
                     )
                 finally:
                     await saver.adelete_thread(str(actual_run_id))
+                    await db.execute(
+                        RunPlan.__table__.delete().where(RunPlan.run_id == actual_run_id)
+                    )
                     await db.delete(run)
                     await db.delete(await db.get(UserSession, session_id))
                     await db.delete(await db.get(UserSession, other_session_id))

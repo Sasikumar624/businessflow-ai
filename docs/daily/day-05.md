@@ -1,0 +1,66 @@
+# Day 05 — Human approval and security
+
+Status: IN_PROGRESS
+Date: 2026-12-16
+Tickets completed: D5.1
+
+## What we did
+
+Added immutable plan persistence, a protected plan preview, and version/hash-bound approve and reject API routes. The API records who decided and when. Approval does not start execution yet.
+
+## Why we did it
+
+An approver must see and authorize the exact normalized request and ordered actions that the executor will later validate. A plan that changes after review must not reuse the earlier decision.
+
+## Benefit and concepts learned
+
+The preview and decision are tied by a canonical SHA-256 digest and plan version. Row locks serialize concurrent decisions. A distinct private approver identity is required; a requester cannot approve their own plan, and public demo sessions cannot inspect private runs.
+
+## How we implemented it
+
+1. `plan_or_replan_run` recomputes the digest from the graph result and writes a `RunPlan` snapshot with the current version in the same database commit as `WAITING_APPROVAL`.
+2. `GET /api/v1/runs/{run_id}/plan` returns the stored request, ordered steps, digest, mode and planner metadata after deterministic semantic and digest checks.
+3. Approve/reject routes require exact Origin, session CSRF, a private approver role distinct from the requester, the current run version and the exact digest. They lock the run/plan, save the decision, and reject duplicate or stale decisions with HTTP 409.
+4. Rejection sets the run to `REJECTED`. Approval is saved while the run remains `WAITING_APPROVAL`; D5.2 will resume it. Neither route writes customer, CRM or outbox data.
+
+## How to run and verify it
+
+From `backend` in PowerShell:
+
+```powershell
+.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_approvals.py tests/test_run_planning.py --tb=short
+.venv\Scripts\python.exe -m ruff check .
+.venv\Scripts\python.exe -m ruff format --check .
+.venv\Scripts\python.exe -m mypy app
+```
+
+The test DB must be the configured isolated PostgreSQL test target. Approval tests seed synthetic accounts and a synthetic Acme plan, then verify preview, stale hash conflict, durable approval, rejection and demo denial.
+
+## Actual outputs and evidence
+
+- Focused approval and planning integration tests: **5 passed** against isolated PostgreSQL.
+- Ruff lint: passed. Ruff emitted access-denied warnings while scanning temporary build/cache directories.
+- Ruff format check: passed, 63 files.
+- Mypy: passed, 40 source files.
+- Full backend suite: 48 tests ran; 42 passed and 6 existing MCP stdio tests failed because subprocess pipe creation returned Windows `PermissionError` / `WinError 5` in this command environment. An initial run also exposed a run-planning fixture cleanup issue from the newly persisted plans; cleanup was fixed and the focused planning test passes.
+- `git diff --check`: passed. Temporary synthetic approval fixtures from the first failed run were removed by username prefix from the isolated test database; no development database business rows were targeted.
+- No model request or business-table write was made by the approval API tests; no email, deployment or billing action occurred.
+
+## Code quality and security review
+
+Plan JSON is revalidated against deterministic semantics and the canonical digest before display or decision. The API trusts the server session role, never a client-supplied approver ID. Approve/reject mutations require both Origin and session-bound CSRF validation. The MCP execution boundary remains unchanged and still requires current approval plus a valid execution claim.
+
+## Bugs, blockers and limitations
+
+Approval currently records authorization only. It does not resume LangGraph or change the run to `EXECUTING`; that is D5.2. The complete suite cannot verify MCP stdio behavior here because subprocess pipe creation is denied by the Windows command environment. An existing run-planning fixture needed explicit deletion of persisted `RunPlan` rows and now does so.
+
+## Interview preparation
+
+- **Why hash the plan?** SHA-256 binds the decision to canonical request data, step order and arguments so changed plans cannot reuse approval.
+- **Why persist the preview?** The approver must review the same immutable snapshot later checked by the MCP executor.
+- **Why require a separate approver?** It prevents the requester from granting their own business actions.
+- **Why leave approved runs waiting?** This ticket records the decision only; D5.2 will resume the durable graph with trusted committed approval data.
+
+## Day exit gate and next step
+
+D5.1 is verified. Day 5 remains in progress because D5.2/D5.3 and the complete exit gate are open. Next ticket: D5.2, durable approval interrupt and authorized resume. Suggested commit after the Day 5 gate: `feat: enforce human approval and execution policy`.
