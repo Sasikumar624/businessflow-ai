@@ -65,7 +65,7 @@ The executor never accepts model-chosen tool names or SQL. It validates the exac
 
 The full-suite recovery test exposed a cycle-1-only attempt lookup. The MCP transaction now selects the current started attempt across cycles; the crash test and final suite passed after the fix.
 
-D6.4 is still blocked. A free Neon PostgreSQL project was created in Singapore, and a Render web service was configured for Docker, Singapore, and the $0 Free plan. Render's first deploy failed before building because GitHub `main` is still at `d79f42d` and does not contain the local Day 6 Dockerfile. No app endpoint is active. No database connection string has been added to Render and no billing setting was changed. DB/MCP integration remains verified against isolated local PostgreSQL from the host test environment, not from the hosted service.
+D6.4 is still blocked. A free Neon PostgreSQL project was created in Singapore, and a Render web service is live on the $0 Free plan in Singapore at `https://businessflow-ai-qmp9.onrender.com`. The first deploy failed because GitHub `main` lacked the local Day 6 Dockerfile; after commit `909378d` was pushed, the automatic deploy succeeded. The hosted `/health` returned `healthy`; `/ready` returned HTTP 503 because `DATABASE_URL` is not configured. No database connection string has been added to Render and no billing setting was changed. Hosted DB/MCP integration has not run.
 
 To support the required hosted schema setup, `DATABASE_TARGET=hosted` now explicitly permits TLS-protected Neon hosts only. Alembic takes a PostgreSQL transaction-level advisory lock during hosted upgrades. Local and isolated test targets retain their existing guards. This path passed Ruff and mypy; the hosted migration itself has not run.
 
@@ -78,4 +78,4 @@ To support the required hosted schema setup, `DATABASE_TARGET=hosted` now explic
 
 ## Day exit gate and next step
 
-D6.1–D6.3 and the local container build/health check are verified. The hosted smoke portion of D6.4 is blocked: the Render service needs the local Day 6 code pushed to GitHub, the Neon URL must be configured as a protected `DATABASE_URL`, and the hosted migration, DB readiness, MCP subprocess, and host memory checks remain outstanding. Day 6 stays **IN_PROGRESS** while a gate is blocked. Stop before Day 7. Suggested commit after review: `feat: add reliable execution and crash recovery`.
+D6.1–D6.3 and the local container build/health check are verified. The hosted smoke portion of D6.4 remains blocked until the Neon URL is added as a protected Render `DATABASE_URL`, the hosted migration is applied, and DB readiness, MCP subprocess, and host memory are verified. Day 6 stays **IN_PROGRESS** while a gate is blocked. Stop before Day 7. Commit: `909378d feat: add reliable execution and crash recovery`.

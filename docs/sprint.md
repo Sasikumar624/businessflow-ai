@@ -4,7 +4,7 @@
 - Active day: 6
 - Next ticket: D6.4 hosted smoke deployment (local container is verified; free Render service and Neon project exist, but the deployed source and database connection are not ready)
 - Overall status: IN_PROGRESS
-- Last verified commit: none
+- Last code commit: `909378d` (Day 6); hosted D6.4 remains incomplete
 
 | Day | Status | Evidence / blocker |
 |---|---|---|
@@ -13,7 +13,7 @@
 | 3 | VERIFIED | D3.1–D3.3 and Day 3 exit gate verified: persisted planning state restored in a separate Python process; corrections increment plan versions; unauthorized checkpoint reads are denied. |
 | 4 | VERIFIED | D4.1 schema/migration, D4.2 authorized MCP stdio tools, and D4.3 retry/conflict/concurrency/unknown-tool integration cases passed. |
 | 5 | VERIFIED | Reran the real MCP stdio suite with subprocess permission: 7 passed. The complete backend suite then passed 63 tests; approval, isolation, CSRF, cookie, and no-claim coverage passed. |
-| 6 | IN_PROGRESS | D6.1–D6.3 verified. Full backend suite: 66 passed. Local image `/health` returned healthy; sampled memory was 115 MiB. A free Neon project and $0 Render service were provisioned in Singapore. Render's first build failed because GitHub `main` at `d79f42d` lacks the local Day 6 Dockerfile. No endpoint is active; protected DB URL, hosted migration, DB/MCP readiness, and host memory checks remain. No paid resource or billing setting was used. |
+| 6 | IN_PROGRESS | D6.1–D6.3 verified. Full backend suite: 66 passed. Local image `/health` returned healthy; sampled memory was 115 MiB. A free Neon project and $0 Render service are in Singapore. After push `909378d`, Render deployed successfully; hosted `/health` is healthy and `/ready` returns 503 without `DATABASE_URL`. Protected DB URL, hosted migration, DB/MCP readiness, and host memory checks remain. No paid resource or billing setting was used. |
 | 7 | NOT_STARTED | |
 | 8 | NOT_STARTED | |
 | 9 | NOT_STARTED | |
@@ -87,9 +87,9 @@
 - Files changed: `Dockerfile`, `.dockerignore`, `backend/app/core/config.py`, `backend/migrations/env.py`
 - Implemented: Python 3.12 backend image defaults to `APP_ENV=production`, runs as a non-root user with one Uvicorn worker, and excludes `.env`, virtual environments, tests, and generated files from its build context. A hosted Alembic target is limited to TLS-protected Neon hosts and acquires a transaction advisory lock before upgrading.
 - Commands actually run: `docker build --tag businessflow-ai:day6 .` passed. The first health request preceded Uvicorn startup and the connection closed; after startup, a retry returned `{"status":"healthy"}`. Docker sampled 115 MiB. The disposable container was removed after the check.
-- Blocker: the Render service's first build failed because its GitHub `main` source at `d79f42d` has no `Dockerfile`; the Day 6 changes are still local. The Neon project exists, but its connection string is not configured in Render. No app endpoint is active and no billing setting changed. Container `/ready`, database access, and MCP subprocess connectivity were verified separately by isolated PostgreSQL/MCP integration tests, not inside the container.
+- Blocker: Render's first build at `d79f42d` failed because that commit had no `Dockerfile`. The Day 6 code was committed as `909378d` and pushed; its automatic Render deploy is live. Hosted `/health` returned `healthy`; `/ready` returned HTTP 503 because the Neon connection string is not configured in Render. No billing setting changed. Container `/ready`, database access, and MCP subprocess connectivity were verified separately by isolated PostgreSQL/MCP integration tests, not against the hosted database.
 - Safety change: `DATABASE_TARGET=hosted` allows migrations only to TLS-protected Neon hosts, and the Alembic upgrade transaction obtains a database advisory lock. Ruff and mypy passed for these two files; no hosted migration was run.
-- Next action: commit and push the Day 6 code so Render can build it, configure Neon as a protected `DATABASE_URL`, run the hosted migration, then verify `/ready`, MCP subprocess connectivity, and memory. Day 6 remains IN_PROGRESS; Day 7 has not started.
+- Next action: configure the Neon URL as a protected Render `DATABASE_URL`, run the hosted migration, then verify `/ready`, MCP subprocess connectivity, and memory. Day 6 remains IN_PROGRESS; Day 7 has not started.
 
 ## Ticket log — D4.1
 
