@@ -1,0 +1,137 @@
+"""Private MCP stdio server exposing only approved sandbox write tools."""
+
+import asyncio
+import logging
+import os
+import sys
+
+from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.db.session import database
+from app.mcp_tools.contracts import ToolInvocation, ToolReceiptResult
+from app.mcp_tools.execution import (
+    ToolArguments,
+    ToolExecutionDenied,
+    ToolName,
+    execute_approved_step,
+)
+from app.schemas.planning import (
+    CreateCustomerArguments,
+    DraftWelcomeEmailArguments,
+    UpsertCrmArguments,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def build_server(
+    invocation: ToolInvocation,
+    *,
+    session_factory: async_sessionmaker[AsyncSession] | None = None,
+) -> MCPServer:
+    """Build an invocation-bound server; trusted identifiers never enter tool schemas."""
+    factory = session_factory or database.session_factory
+    server = MCPServer(
+        "businessflow-sandbox",
+        instructions="Writes only synthetic sandbox records for an approved stored plan.",
+    )
+
+    async def invoke(tool: ToolName, arguments: ToolArguments) -> ToolReceiptResult:
+        try:
+            async with factory() as session, session.begin():
+                return await execute_approved_step(
+                    session,
+                    invocation=invocation,
+                    tool=tool,
+                    arguments=arguments,
+                )
+        except ToolExecutionDenied as error:
+            raise ToolError(error.code) from None
+        except ValidationError:
+            raise ToolError("invalid_arguments") from None
+        except IntegrityError as error:
+            diagnostic = getattr(error.orig, "diag", None)
+            constraint_name = getattr(diagnostic, "constraint_name", None)
+            if constraint_name == "uq_customers_scope_email":
+                raise ToolError("duplicate_customer") from None
+            raise ToolError("effect_conflict") from None
+        except SQLAlchemyError as error:
+            logger.warning("MCP database operation failed: %s", type(error).__name__)
+            raise ToolError("tool_unavailable") from None
+        except Exception as error:
+            logger.warning("MCP tool failed: %s", type(error).__name__)
+            raise ToolError("tool_failed") from None
+
+    @server.tool()
+    async def create_customer(
+        company_name: str,
+        contact_name: str,
+        contact_email: str,
+    ) -> ToolReceiptResult:
+        """Create the approved synthetic customer in the caller's sandbox scope."""
+        try:
+            arguments = CreateCustomerArguments(
+                company_name=company_name,
+                contact_name=contact_name,
+                contact_email=contact_email,
+            )
+        except ValidationError:
+            raise ToolError("invalid_arguments") from None
+        return await invoke("create_customer", arguments)
+
+    @server.tool()
+    async def upsert_crm(contact_email: str) -> ToolReceiptResult:
+        """Upsert the approved customer into the local sandbox CRM table."""
+        try:
+            arguments = UpsertCrmArguments(contact_email=contact_email)
+        except ValidationError:
+            raise ToolError("invalid_arguments") from None
+        return await invoke("upsert_crm", arguments)
+
+    @server.tool()
+    async def draft_welcome_email(
+        contact_email: str,
+        subject: str,
+        body: str,
+    ) -> ToolReceiptResult:
+        """Save the approved welcome email content as a draft without sending it."""
+        try:
+            arguments = DraftWelcomeEmailArguments(
+                contact_email=contact_email,
+                subject=subject,
+                body=body,
+            )
+        except ValidationError:
+            raise ToolError("invalid_arguments") from None
+        return await invoke("draft_welcome_email", arguments)
+
+    return server
+
+
+def _load_invocation() -> ToolInvocation:
+    """Read and then discard the parent-only execution context from the environment."""
+    raw_context = os.environ.pop("BUSINESSFLOW_MCP_INVOCATION", None)
+    if raw_context is None:
+        raise RuntimeError("MCP invocation context is unavailable")
+    try:
+        return ToolInvocation.model_validate_json(raw_context)
+    except ValidationError:
+        logger.error("MCP invocation context failed validation")
+        raise RuntimeError("MCP invocation context is invalid") from None
+
+
+def main() -> None:
+    """Run stdio only; use Psycopg's required selector loop in the Windows child."""
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO)
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+    server = build_server(_load_invocation())
+    server.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

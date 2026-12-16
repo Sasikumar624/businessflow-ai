@@ -2,21 +2,23 @@
 
 Status: IN_PROGRESS  
 Date: 2026-12-16  
-Tickets completed: D4.1
+Tickets completed: D4.1, D4.2
 
 ## What we did
 
 - Added PostgreSQL models for immutable run plans, approvals, execution claims, sandbox customers, sandbox CRM records, draft email outbox rows, step attempts and tool receipts in `backend/app/db/models.py`.
 - Added Alembic revision `0004_sandbox_execution_schema` with foreign keys, status/hash checks, scope-aware business uniqueness, attempt bounds and receipt idempotency uniqueness. Updated Alembic autogeneration to leave LangGraph-owned checkpoint tables to the checkpointer's setup API.
 - Updated the database readiness revision and added PostgreSQL migration/schema tests in `backend/tests/test_execution_schema.py`.
+- Added `mcp==2.3.0`, the official MCP server/client modules, strict invocation/receipt contracts, and transactional handlers for customer creation, sandbox CRM upsert, and email draft creation.
+- Added real Windows stdio integration coverage in `backend/tests/test_mcp_tools.py`, including approved execution and denial when exact-plan approval is absent.
 
 ## Why we did it
 
-The upcoming MCP server needs a database boundary that can bind each effect to a stored plan and approval, prevent duplicate scoped customers, and return the same receipt for a repeated tool step. The draft outbox stores content only and has no send operation.
+The MCP server needs a database boundary that can bind each effect to a stored plan and approval, prevent duplicate scoped customers, and return the same receipt for a repeated tool step. The draft outbox stores content only and has no send operation. Each server-side call rechecks persisted authorization so a client or model cannot provide a run ID, approval, claim or arbitrary operation as tool arguments.
 
 ## Benefit and concepts learned
 
-Database unique constraints arbitrate concurrent duplicate requests; application checks alone cannot do that safely. A receipt key and argument digest identify the exact effect associated with a plan step. Execution claim fencing data gives later tool handlers a place to reject stale workers. These tables do not by themselves grant permission to execute.
+Database unique constraints arbitrate concurrent duplicate requests; application checks alone cannot do that safely. A receipt key and argument digest identify the exact effect associated with a plan step. Execution claim fencing rejects stale workers. MCP stdio uses the official JSON-RPC protocol, with stdout reserved for protocol frames and logs sent to stderr. Windows needs different event loops for the Psycopg database child and the subprocess-launching MCP client, so the client owns a dedicated Proactor-loop thread. These tables do not by themselves grant permission to execute.
 
 ## How we implemented it
 
@@ -26,6 +28,8 @@ Database unique constraints arbitrate concurrent duplicate requests; application
 4. Scoped customer email uniqueness and CRM uniqueness to the server-assigned sandbox scope. The outbox requires `DRAFT` status and is unique per run/version/step.
 5. Added bounded attempt-cycle constraints and unique receipt keys for run/version/step and idempotency key.
 6. Kept migration targeting explicit. Applied the migration to the isolated `test` database and guarded loopback `local` database.
+7. Bound the MCP subprocess to one invocation using server-provided environment context; the model-facing tool schema contains business fields only. The server verifies the exact canonical plan, active operator/approver sessions, stored approval digest, claim token hash/fence and step dependencies inside the transaction.
+8. Inserted the sandbox effect, successful attempt record and receipt inside one SQLAlchemy transaction. CRM and draft customer IDs are resolved from the preceding tool receipts.
 
 ## How to run and verify it
 
@@ -35,9 +39,9 @@ From `backend`, set an explicit safe target before migration commands:
 $env:DATABASE_TARGET='test'
 .venv\Scripts\python.exe -m alembic upgrade head
 .venv\Scripts\python.exe -m alembic current
-.venv\Scripts\python.exe -m ruff check app\db\models.py app\db\session.py migrations\versions\0004_sandbox_execution_schema.py tests\test_execution_schema.py
-.venv\Scripts\python.exe -m ruff format --check app\db\models.py app\db\session.py migrations\versions\0004_sandbox_execution_schema.py tests\test_execution_schema.py
-.venv\Scripts\python.exe -m mypy app
+.venv\Scripts\python.exe -m ruff check app migrations run_api.py tests ..\scripts\checkpoint_setup.py
+.venv\Scripts\python.exe -m ruff format --check app migrations run_api.py tests ..\scripts\checkpoint_setup.py
+.venv\Scripts\python.exe -m mypy app run_api.py ..\scripts\checkpoint_setup.py
 .venv\Scripts\python.exe -m pytest -o addopts= -q -p no:cacheprovider
 ```
 
@@ -49,6 +53,14 @@ $env:DATABASE_TARGET='test'
 - Ruff lint and formatting passed for the five changed Python files. Mypy passed for 33 application source files.
 - `python -m alembic check` reported no new upgrade operations after excluding the four separately managed LangGraph checkpoint tables.
 - A read-only count query after testing found zero rows in customers, CRM, outbox, approvals, claims, attempts and receipts. No live inference, email, deployment or billing action occurred.
+
+### D4.2 actual evidence
+
+- The official MCP 2.3.0 package and dependencies installed into `backend/.venv`; the pin is recorded in `backend/pyproject.toml`.
+- Real stdio `list_tools` returned the three expected tool names. The authorized synthetic flow created one customer, one CRM row, one `DRAFT` outbox row, three receipts and three successful attempt records.
+- A fixture without an approval was denied with `execution_not_authorized` and left customer, receipt and attempt rows absent.
+- Full backend suite after D4.2: **40 passed**, one existing FastAPI telemetry deprecation warning. Ruff check passed across app/migrations/tests/scripts, Ruff format check passed for 61 files, and mypy passed for 40 source files.
+- Final read-only row counts for all seven sandbox/approval/claim/attempt/receipt tables were zero in both local and isolated test databases after cleanup.
 
 ## Code quality and security review
 
@@ -62,7 +74,8 @@ $env:DATABASE_TARGET='test'
 - An initial migration load found an attempt-history index pointed at a missing `created_at` column. It was corrected to use `started_at`; migration and tests then passed.
 - The first Alembic drift check attempted to treat LangGraph's separately managed checkpoint tables as removed. Alembic now excludes those four library-owned tables during name discovery; the follow-up drift check reported no operations.
 - A one-off manual read-only count script initially used Windows' default Proactor event loop and Psycopg rejected it. Re-running with the project's SelectorEventLoop succeeded and showed zero rows.
-- MCP protocol tools, server-side approval/claim checks, atomic effect-plus-receipt transactions and protocol round-trip tests remain for D4.2/D4.3.
+- An initial stdio integration attempt was blocked by sandboxed Windows child-process creation; the approved command rerun launched the MCP subprocess successfully. The MCP client now performs subprocess IO on a dedicated Proactor loop thread, and the database-owning child uses the Selector loop required by Psycopg.
+- D4.3 unknown-tool, replayed idempotency, altered-argument conflict and concurrent-call cases remain to be verified.
 
 ## Interview preparation
 
@@ -73,4 +86,4 @@ $env:DATABASE_TARGET='test'
 
 ## Day exit gate and next step
 
-D4.1 is **VERIFIED**. Day 4 remains **IN_PROGRESS** because D4.2 and D4.3 are not complete. Next: implement the private MCP stdio server/client and typed sandbox tools while keeping execution unavailable outside authorized tests.
+D4.1 and D4.2 are **VERIFIED**. Day 4 remains **IN_PROGRESS** because D4.3 is not complete. Next: test unknown-tool denial, repeated calls, argument conflicts and concurrent calls through MCP/PostgreSQL. Public execution remains unavailable.

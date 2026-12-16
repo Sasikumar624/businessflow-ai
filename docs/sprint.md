@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 4
-- Next ticket: D4.2 (D4.1 verified)
+- Next ticket: D4.3 (D4.2 verified)
 - Overall status: IN_PROGRESS
 - Last verified commit: none
 
@@ -11,7 +11,7 @@
 | 1 | VERIFIED | D1.1–D1.5 verified. Groq synthetic structured output passed; static export, local memory budget, and current Render/Neon free-tier feasibility were checked. |
 | 2 | VERIFIED | D2.1–D2.4 and Day 2 exit gate verified. Synthetic live plan passed semantic validation with ordered expected actions. |
 | 3 | VERIFIED | D3.1–D3.3 and Day 3 exit gate verified: persisted planning state restored in a separate Python process; corrections increment plan versions; unauthorized checkpoint reads are denied. |
-| 4 | IN_PROGRESS | D4.1 schema and migration verified; D4.2 MCP server/client remains. |
+| 4 | IN_PROGRESS | D4.1 schema/migration and D4.2 authorized MCP stdio tools verified; D4.3 edge-case integration tests remain. |
 | 5 | NOT_STARTED | |
 | 6 | NOT_STARTED | |
 | 7 | NOT_STARTED | |
@@ -31,7 +31,19 @@
 - Checks actually run from `backend`: focused Ruff lint and formatting passed; `python -m mypy app` passed (33 source files); focused schema tests passed (2 tests); full `python -m pytest -o addopts= -q -p no:cacheprovider` passed (38 tests, one existing FastAPI telemetry deprecation warning). `python -m alembic check` passed with no new operations after excluding the LangGraph-owned checkpoint tables from app migration comparisons. The PostgreSQL integration tests confirmed all eight new tables exist and duplicate customer email within one scope is rejected. From repository root: `git -c safe.directory=E:/businessflow-ai diff --check` passed.
 - Side-effect evidence: after the tests, a read-only count query against the local development database returned zero rows in `customers`, `crm_records`, `email_outbox`, `approvals`, `execution_claims`, `step_attempts`, and `tool_receipts`. The uniqueness integration test removed its temporary synthetic customer.
 - Limitations: the schema alone does not authorize writes; approval validation, claim acquisition, transactional MCP handlers and receipt reconciliation remain unimplemented. No live inference, network request, email, deployment or billing action occurred.
-- Next action: D4.1 is verified. D4.2 is next: implement the private MCP stdio server/client and three typed tools with transaction-bound policy enforcement.
+- Next action (at D4.1 close): D4.2 was next; it is verified in the following ticket entry.
+
+## Ticket log — D4.2
+
+- Status: VERIFIED
+- Objective: implement the private official-MCP stdio server/client and three typed sandbox tools with policy checked inside each write transaction.
+- Files changed: `backend/pyproject.toml`, `backend/app/mcp_tools/__init__.py`, `backend/app/mcp_tools/contracts.py`, `backend/app/mcp_tools/client.py`, `backend/app/mcp_tools/server.py`, `backend/app/mcp_tools/execution.py`, `backend/tests/test_mcp_tools.py`, `docs/decisions.md`, `docs/daily/day-04.md`, `docs/sprint.md`
+- Implemented: pinned `mcp==2.3.0`; the client launches only the fixed local Python module with an allowlisted environment and owns its subprocess in an async context. On Windows, client process IO runs on a dedicated Proactor loop thread while API/PostgreSQL work keeps its Selector loop; the child sets Selector for Psycopg. The MCP input schemas expose only the three business argument shapes. Trusted run/version/scope/hash/claim context stays in the parent-provided child environment and is removed from the server environment after parsing. Each tool rechecks active private requester and approver, run state/version/scope, canonical plan hash and semantics, exact approved arguments, active hashed claim and fencing counter; downstream IDs come only from prior same-plan receipts. The effect, successful step attempt and idempotency receipt commit in one PostgreSQL transaction. Email is stored only as `DRAFT`.
+- Commands actually run: package install `.venv\\Scripts\\python.exe -m pip install mcp==2.3.0` succeeded after approved network escalation; Ruff `check app migrations run_api.py tests ..\\scripts\\checkpoint_setup.py` passed; Ruff format check passed (61 files); mypy passed (40 source files); full isolated PostgreSQL suite passed (**40 passed**, one existing FastAPI telemetry warning). The targeted MCP test passed (2 tests) over real Windows stdio subprocesses. From repository root, `git -c safe.directory=E:/businessflow-ai diff --check` passed.
+- Results: `list_tools` returned exactly `create_customer`, `upsert_crm`, and `draft_welcome_email`. The authorized synthetic plan produced three receipts pointing to the actual customer, CRM and outbox rows; all three attempts succeeded and the email row remained `DRAFT`. With the exact approval absent, the server returned `execution_not_authorized`; customer, receipt and attempt counts stayed zero.
+- Database evidence: final read-only counts for customers, CRM, outbox, approvals, claims, attempts and receipts were all zero in both local and test databases after fixture cleanup.
+- Limitations: no API/graph route launches execution, and demo/simulated approval is rejected by these write handlers. Approval endpoints, run authorization/resume, retry/recovery and D4.3 idempotency/concurrency/unknown-tool cases remain later work. No live inference, email sending, deployment or billing action occurred.
+- Next action: D4.3 is next: test unknown tool denial, repeated identical calls, argument conflicts and concurrency against PostgreSQL/MCP while keeping public execution disabled.
 
 ## Ticket log — D3.1
 

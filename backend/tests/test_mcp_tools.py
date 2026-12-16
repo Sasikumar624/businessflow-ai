@@ -1,0 +1,322 @@
+"""Isolated PostgreSQL tests for the private MCP stdio sandbox tools."""
+
+import hashlib
+import secrets
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import delete, select
+
+from app.agent.graph import canonical_plan_hash
+from app.core.config import get_settings
+from app.db.models import (
+    Approval,
+    CrmRecord,
+    Customer,
+    EmailOutbox,
+    ExecutionClaim,
+    Run,
+    RunPlan,
+    StepAttempt,
+    ToolReceipt,
+    User,
+    UserSession,
+)
+from app.db.session import database
+from app.mcp_tools.client import McpToolCallError, McpToolClient
+from app.mcp_tools.contracts import ToolInvocation
+from app.schemas.planning import NormalizedRequest
+from tests.conftest import run_db
+
+COMPANY_NAME = "Synthetic MCP Example Ltd"
+CONTACT_NAME = "Morgan Example"
+CONTACT_EMAIL = "morgan@mcp-example.test"
+EMAIL_SUBJECT = "Welcome to BusinessFlow"
+EMAIL_BODY = "Hello Morgan, welcome to the synthetic sandbox."
+REQUESTED_ACTIONS = ["create_customer", "upsert_crm", "draft_welcome_email"]
+
+
+@dataclass(frozen=True)
+class ExecutionFixture:
+    """Opaque IDs needed to safely remove the one synthetic fixture set."""
+
+    invocation: ToolInvocation
+    scope_id: UUID
+    run_id: UUID
+    requester_session_id: UUID
+    approver_session_id: UUID
+    requester_user_id: UUID
+    approver_user_id: UUID
+
+
+def test_stdio_tools_execute_exact_approved_plan_and_save_draft_only() -> None:
+    """The real stdio protocol commits three scoped effects and matching receipts."""
+    fixture = run_db(_seed_execution_fixture(approved=True))
+    try:
+        result = run_db(_call_three_tools(fixture))
+        assert result == ("create_customer", "upsert_crm", "draft_welcome_email", 1, 1, 1, 3)
+    finally:
+        run_db(_remove_execution_fixture(fixture))
+
+
+def test_stdio_tool_denies_missing_approval_without_business_writes() -> None:
+    """The server rejects a valid claim when no exact-plan human approval exists."""
+    fixture = run_db(_seed_execution_fixture(approved=False))
+    try:
+        code = run_db(_call_without_approval(fixture))
+        assert code == "execution_not_authorized"
+    finally:
+        run_db(_remove_execution_fixture(fixture))
+
+
+async def _seed_execution_fixture(*, approved: bool) -> ExecutionFixture:
+    """Seed an isolated private requester, approver, executing run, plan and claim."""
+    scope_id = uuid4()
+    run_id = uuid4()
+    requester_user_id = uuid4()
+    approver_user_id = uuid4()
+    requester_session_id = uuid4()
+    approver_session_id = uuid4()
+    claim_token = secrets.token_urlsafe(32)
+    request = NormalizedRequest(
+        company_name=COMPANY_NAME,
+        contact_name=CONTACT_NAME,
+        contact_email=CONTACT_EMAIL,
+        consent_confirmed=True,
+        requested_actions=REQUESTED_ACTIONS,
+    )
+    plan_json: dict[str, object] = {
+        "steps": [
+            {
+                "step_id": "create_customer",
+                "tool": "create_customer",
+                "arguments": {
+                    "company_name": COMPANY_NAME,
+                    "contact_name": CONTACT_NAME,
+                    "contact_email": CONTACT_EMAIL,
+                },
+            },
+            {
+                "step_id": "upsert_crm",
+                "tool": "upsert_crm",
+                "arguments": {"contact_email": CONTACT_EMAIL},
+            },
+            {
+                "step_id": "draft_welcome_email",
+                "tool": "draft_welcome_email",
+                "arguments": {
+                    "contact_email": CONTACT_EMAIL,
+                    "subject": EMAIL_SUBJECT,
+                    "body": EMAIL_BODY,
+                },
+            },
+        ]
+    }
+    normalized_json = request.model_dump(mode="json")
+    plan_hash = canonical_plan_hash(
+        run_id=str(run_id),
+        plan_version=1,
+        normalized_request=normalized_json,
+        plan=plan_json,
+    )
+    async with database.session_factory() as session, session.begin():
+        requester = User(
+            id=requester_user_id,
+            username=f"operator-{requester_user_id.hex[:12]}",
+            password_hash="synthetic-test-hash",
+            role="operator",
+        )
+        approver = User(
+            id=approver_user_id,
+            username=f"approver-{approver_user_id.hex[:12]}",
+            password_hash="synthetic-test-hash",
+            role="approver",
+        )
+        session.add_all([requester, approver])
+        session.add_all(
+            [
+                UserSession(
+                    id=requester_session_id,
+                    token_hash=hashlib.sha256(uuid4().bytes).digest(),
+                    user_id=requester_user_id,
+                    role="operator",
+                    scope_id=scope_id,
+                    mode="replay",
+                    expires_at=datetime.now(UTC) + timedelta(hours=1),
+                ),
+                UserSession(
+                    id=approver_session_id,
+                    token_hash=hashlib.sha256(uuid4().bytes).digest(),
+                    user_id=approver_user_id,
+                    role="approver",
+                    scope_id=scope_id,
+                    mode="replay",
+                    expires_at=datetime.now(UTC) + timedelta(hours=1),
+                ),
+            ]
+        )
+        session.add(
+            Run(
+                id=run_id,
+                session_id=requester_session_id,
+                status="EXECUTING",
+                mode="replay",
+                current_plan_version=1,
+            )
+        )
+        await session.flush()
+        session.add(
+            RunPlan(
+                run_id=run_id,
+                plan_version=1,
+                normalized_request=normalized_json,
+                plan_json=plan_json,
+                plan_hash=bytes.fromhex(plan_hash),
+                mode="replay",
+                model="synthetic-fixture",
+                prompt_version="planner-test-v1",
+            )
+        )
+        await session.flush()
+        if approved:
+            session.add(
+                Approval(
+                    run_id=run_id,
+                    plan_version=1,
+                    plan_hash=bytes.fromhex(plan_hash),
+                    decision="APPROVED",
+                    actor_session_id=approver_session_id,
+                    actor_user_id=approver_user_id,
+                    simulated=False,
+                )
+            )
+        session.add(
+            ExecutionClaim(
+                run_id=run_id,
+                owner_token_hash=hashlib.sha256(claim_token.encode("utf-8")).digest(),
+                fencing_counter=1,
+                lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+            )
+        )
+    return ExecutionFixture(
+        invocation=ToolInvocation(
+            run_id=run_id,
+            plan_version=1,
+            plan_hash=plan_hash,
+            scope_id=scope_id,
+            claim_token=claim_token,
+            fencing_counter=1,
+        ),
+        scope_id=scope_id,
+        run_id=run_id,
+        requester_session_id=requester_session_id,
+        approver_session_id=approver_session_id,
+        requester_user_id=requester_user_id,
+        approver_user_id=approver_user_id,
+    )
+
+
+async def _call_three_tools(fixture: ExecutionFixture) -> tuple[str, str, str, int, int, int, int]:
+    """Run three SDK calls over one actual MCP subprocess and inspect committed rows."""
+    database_url = get_settings().database_url
+    if database_url is None:
+        raise AssertionError("The isolated test database URL is not configured")
+    async with McpToolClient(database_url=database_url, invocation=fixture.invocation) as client:
+        names = await client.list_tools()
+        customer_receipt = await client.call_tool(
+            "create_customer",
+            {
+                "company_name": COMPANY_NAME,
+                "contact_name": CONTACT_NAME,
+                "contact_email": CONTACT_EMAIL,
+            },
+        )
+        crm_receipt = await client.call_tool("upsert_crm", {"contact_email": CONTACT_EMAIL})
+        draft_receipt = await client.call_tool(
+            "draft_welcome_email",
+            {
+                "contact_email": CONTACT_EMAIL,
+                "subject": EMAIL_SUBJECT,
+                "body": EMAIL_BODY,
+            },
+        )
+
+    async with database.session_factory() as session:
+        customer = await session.get(Customer, customer_receipt.record_id)
+        crm = await session.get(CrmRecord, crm_receipt.record_id)
+        draft = await session.get(EmailOutbox, draft_receipt.record_id)
+        receipts = list(
+            await session.scalars(select(ToolReceipt).where(ToolReceipt.run_id == fixture.run_id))
+        )
+        attempts = list(
+            await session.scalars(select(StepAttempt).where(StepAttempt.run_id == fixture.run_id))
+        )
+        assert customer is not None and customer.contact_email == CONTACT_EMAIL
+        assert crm is not None and crm.customer_id == customer.id
+        assert draft is not None and draft.status == "DRAFT" and draft.body == EMAIL_BODY
+        assert {receipt.record_table for receipt in receipts} == {
+            "customers",
+            "crm_records",
+            "email_outbox",
+        }
+        assert len(attempts) == 3 and all(item.outcome == "SUCCEEDED" for item in attempts)
+        return (
+            *names,
+            int(customer is not None),
+            int(crm is not None),
+            int(draft is not None),
+            len(receipts),
+        )
+
+
+async def _call_without_approval(fixture: ExecutionFixture) -> str:
+    """Attempt the first approved-plan action without a matching approval row."""
+    database_url = get_settings().database_url
+    if database_url is None:
+        raise AssertionError("The isolated test database URL is not configured")
+    async with McpToolClient(database_url=database_url, invocation=fixture.invocation) as client:
+        with pytest.raises(McpToolCallError) as error:
+            await client.call_tool(
+                "create_customer",
+                {
+                    "company_name": COMPANY_NAME,
+                    "contact_name": CONTACT_NAME,
+                    "contact_email": CONTACT_EMAIL,
+                },
+            )
+    async with database.session_factory() as session:
+        customer_count = await session.scalar(
+            select(Customer.id).where(Customer.scope_id == fixture.scope_id)
+        )
+        receipt_count = await session.scalar(
+            select(ToolReceipt.id).where(ToolReceipt.run_id == fixture.run_id)
+        )
+        attempt_count = await session.scalar(
+            select(StepAttempt.id).where(StepAttempt.run_id == fixture.run_id)
+        )
+    assert customer_count is None and receipt_count is None and attempt_count is None
+    return error.value.code
+
+
+async def _remove_execution_fixture(fixture: ExecutionFixture) -> None:
+    """Delete only this test's synthetic records after the integration assertion."""
+    async with database.session_factory() as session, session.begin():
+        await session.execute(delete(ToolReceipt).where(ToolReceipt.run_id == fixture.run_id))
+        await session.execute(delete(StepAttempt).where(StepAttempt.run_id == fixture.run_id))
+        await session.execute(delete(EmailOutbox).where(EmailOutbox.run_id == fixture.run_id))
+        await session.execute(delete(CrmRecord).where(CrmRecord.scope_id == fixture.scope_id))
+        await session.execute(delete(Customer).where(Customer.scope_id == fixture.scope_id))
+        await session.execute(delete(Approval).where(Approval.run_id == fixture.run_id))
+        await session.execute(delete(ExecutionClaim).where(ExecutionClaim.run_id == fixture.run_id))
+        await session.execute(delete(RunPlan).where(RunPlan.run_id == fixture.run_id))
+        await session.execute(delete(Run).where(Run.id == fixture.run_id))
+        await session.execute(
+            delete(UserSession).where(
+                UserSession.id.in_([fixture.requester_session_id, fixture.approver_session_id])
+            )
+        )
+        await session.execute(
+            delete(User).where(User.id.in_([fixture.requester_user_id, fixture.approver_user_id]))
+        )
