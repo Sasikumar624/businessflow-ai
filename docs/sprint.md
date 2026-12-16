@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 5
-- Next ticket: D5.1 (D4.3 and Day 4 exit gate verified)
+- Next ticket: D5.3 (D5.1 and D5.2 verified; Day 5 exit gate still open)
 - Overall status: IN_PROGRESS
 - Last verified commit: none
 
@@ -12,7 +12,7 @@
 | 2 | VERIFIED | D2.1–D2.4 and Day 2 exit gate verified. Synthetic live plan passed semantic validation with ordered expected actions. |
 | 3 | VERIFIED | D3.1–D3.3 and Day 3 exit gate verified: persisted planning state restored in a separate Python process; corrections increment plan versions; unauthorized checkpoint reads are denied. |
 | 4 | VERIFIED | D4.1 schema/migration, D4.2 authorized MCP stdio tools, and D4.3 retry/conflict/concurrency/unknown-tool integration cases passed. |
-| 5 | IN_PROGRESS | D5.1 exact-plan preview and approve/reject API implemented. Focused PostgreSQL approval and planning tests pass; full suite is blocked by Windows subprocess `WinError 5` in existing MCP stdio tests. D5.2 and Day 5 exit gate remain open. |
+| 5 | IN_PROGRESS | D5.1 and D5.2 verified. Durable approval interrupt/resume survives checkpointer reopen; focused graph, approval and run-planning tests pass. Full suite remains blocked by Windows subprocess `WinError 5` in existing MCP stdio tests. D5.3 and Day 5 exit gate remain open. |
 | 6 | NOT_STARTED | |
 | 7 | NOT_STARTED | |
 | 8 | NOT_STARTED | |
@@ -31,6 +31,16 @@
 - Full-suite evidence: `.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --tb=short` ran 48 tests: 42 passed and 6 existing MCP stdio cases failed because Windows subprocess pipes could not start in this command environment (`PermissionError` / `WinError 5`). An initial run also exposed a run-planning fixture cleanup that did not remove the newly persisted immutable plan rows; that fixture now removes those rows and passes in the focused run. A complete full-suite run remains blocked by MCP subprocess permissions.
 - Limitations: approval is durable but does not resume the graph or execute tools; the run stays waiting after approval, by design for D5.2. Demo approval simulation is not enabled here. No LLM call, email, deployment, billing change, or business-table write occurred.
 - Next action: D5.2 is next; implement durable graph interrupt/resume and pass trusted approval references after the decision commit. Day 5 exit gate is not yet complete.
+
+## Ticket log — D5.2
+
+- Status: VERIFIED (ticket); Day 5 remains IN_PROGRESS.
+- Objective: pause at a durable approval interrupt and resume only after a committed, current, private human approval has been revalidated.
+- Files changed: `backend/app/agent/graph.py`, `backend/app/agent/state.py`, `backend/app/agent/checkpoints.py`, `backend/app/services/runs.py`, `backend/app/api/routers/runs.py`, `backend/app/api/schemas/approvals.py`, `backend/app/mcp_tools/execution.py`, `backend/tests/test_agent_graph.py`, `backend/tests/test_approval_resume.py`, `docs/daily/day-05.md`, `docs/sprint.md`.
+- Implemented: the graph now checkpoints at a LangGraph interrupt containing only run/version/hash facts. Resume verifies an active operator-owned run, independent active approver, immutable plan semantics and digest, exact committed non-simulated approval, and the checkpoint's pending interrupt while rows are locked. It commits before constructing a trusted approval reference and resuming with `Command(resume=...)`. The API adds CSRF-protected `POST /api/v1/runs/{run_id}/resume`; its response explicitly leaves the run `WAITING_APPROVAL` and states `execution_started=false`. The MCP policy also rejects an approver who is the requester. No execution or business-table writes are initiated by resume.
+- Commands actually run from `backend`: `.venv\Scripts\python.exe -m ruff check .` passed (temporary directory scan warnings); `.venv\Scripts\python.exe -m ruff format --check .` passed (64 files); `.venv\Scripts\python.exe -m mypy app` passed (40 source files); `.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_agent_graph.py tests/test_approval_resume.py tests/test_approvals.py tests/test_run_planning.py --tb=short` passed (13 tests); full `.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --tb=no` ran 49 tests: 43 passed and 6 MCP stdio tests failed with Windows `PermissionError` / `WinError 5` creating subprocess pipes. `git -c safe.directory=E:/businessflow-ai -c core.whitespace=cr-at-eol diff --check` passed; `cr-at-eol` accounts for the existing CRLF test file.
+- Limitations: execution remains disabled after resume; the run remains at `WAITING_APPROVAL` until Day 6 adds execution. MCP stdio integration cases could not run in this command environment because subprocess pipes are denied; earlier Day 4 evidence recorded successful MCP runs in the user's environment. No model request, email, deployment or billing action occurred.
+- Next action: D5.3; finish auth/session isolation, CSRF, secure-cookie and public replay simulation adversarial checks. Day 5 exit gate remains open.
 
 ## Ticket log — D4.1
 

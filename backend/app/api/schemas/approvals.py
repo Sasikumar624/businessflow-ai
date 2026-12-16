@@ -42,3 +42,15 @@ class ApprovalDecisionResponse(BaseModel):
     decision: Literal["APPROVED", "REJECTED"]
     decided_at: datetime
     simulated: bool = False
+
+
+class ApprovalResumeResponse(BaseModel):
+    """Resume acknowledgement that explicitly reports execution has not started."""
+
+    run_id: UUID
+    plan_version: int
+    plan_hash: str
+    approval_id: UUID
+    status: Literal["WAITING_APPROVAL"]
+    approval_committed: Literal[True]
+    execution_started: Literal[False]

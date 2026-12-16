@@ -9,19 +9,24 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.graph import canonical_plan_hash
+from app.agent.checkpoints import open_postgres_checkpointer
+from app.agent.graph import build_planning_graph, canonical_plan_hash
 from app.api.dependencies import AuthContext, get_auth_context, require_csrf
 from app.api.schemas.approvals import (
     ApprovalDecisionRequest,
     ApprovalDecisionResponse,
+    ApprovalResumeResponse,
     PlanPreview,
 )
+from app.core.config import get_settings
 from app.core.errors import ApiError
-from app.db.models import Approval, Run, RunPlan, UserSession
+from app.db.models import Approval, Customer, Run, RunPlan, UserSession
 from app.db.session import get_db_session
-from app.llm.errors import PlannerSemanticError
+from app.llm.base import ProviderResult
+from app.llm.errors import PlannerError, PlannerSemanticError
 from app.schemas.planning import NormalizedRequest, ProposedPlan
 from app.services.policy import validate_plan_semantics
+from app.services.runs import RunStateConflictError, RunUnavailableError, resume_approved_run
 
 router = APIRouter(prefix="/api/v1/runs", tags=["runs"])
 DbSession = Annotated[AsyncSession, Depends(get_db_session)]
@@ -70,6 +75,74 @@ async def reject_run(
 ) -> ApprovalDecisionResponse:
     """Persist a private approver's rejection without performing business writes."""
     return await _decide(run_id, payload, request, auth, db, "REJECTED")
+
+
+@router.post("/{run_id}/resume", response_model=ApprovalResumeResponse)
+async def resume_run(
+    run_id: UUID,
+    payload: ApprovalDecisionRequest,
+    request: Request,
+    auth: CurrentAuth,
+    db: DbSession,
+) -> ApprovalResumeResponse:
+    """Resume the durable approval interrupt using only a committed DB decision."""
+    require_csrf(request, auth)
+    if auth.role != "approver" or auth.is_demo or auth.user is None:
+        raise ApiError(403, "approver_required", "An authorized private approver is required.")
+    run = await db.scalar(select(Run).where(Run.id == run_id))
+    if run is None:
+        raise ApiError(404, "run_unavailable", "The run is unavailable.")
+    owner = await db.scalar(select(UserSession).where(UserSession.id == run.session_id))
+    if owner is None:
+        raise ApiError(404, "run_unavailable", "The run is unavailable.")
+    settings = get_settings()
+    if not settings.database_url:
+        raise ApiError(503, "checkpoint_unavailable", "Workflow checkpoint storage is unavailable.")
+
+    async def duplicate_lookup(scope_id: UUID, email: str) -> bool:
+        return (
+            await db.scalar(
+                select(Customer.id).where(
+                    Customer.scope_id == scope_id,
+                    Customer.contact_email == email,
+                )
+            )
+        ) is not None
+
+    async def planner(_: NormalizedRequest) -> ProviderResult:
+        raise PlannerError("Planning is not part of an approval resume")
+
+    try:
+        async with open_postgres_checkpointer(settings.database_url) as checkpointer:
+            graph = build_planning_graph(
+                expected_scope_id=owner.scope_id,
+                expected_mode=run.mode,  # type: ignore[arg-type]
+                duplicate_email_lookup=duplicate_lookup,
+                planner=planner,
+                checkpointer=checkpointer,
+            )
+            result = await resume_approved_run(
+                db,
+                session_id=auth.session.id,
+                user_id=auth.user.id,
+                run_id=run.id,
+                plan_version=payload.plan_version,
+                plan_hash=payload.plan_hash,
+                graph=graph,
+            )
+    except RunUnavailableError as error:
+        raise ApiError(404, "run_unavailable", "The run is unavailable.") from error
+    except RunStateConflictError as error:
+        raise ApiError(409, "approval_resume_conflict", str(error)) from error
+    return ApprovalResumeResponse(
+        run_id=run.id,
+        plan_version=payload.plan_version,
+        plan_hash=payload.plan_hash,
+        approval_id=UUID(str(result["approval_id"])),
+        status="WAITING_APPROVAL",
+        approval_committed=True,
+        execution_started=False,
+    )
 
 
 async def _decide(

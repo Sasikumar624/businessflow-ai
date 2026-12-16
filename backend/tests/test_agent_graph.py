@@ -3,6 +3,9 @@
 import asyncio
 from uuid import uuid4
 
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+
 from app.agent.graph import build_planning_graph
 from app.llm.base import ProviderResult
 from app.llm.errors import ReplayFixtureMismatchError
@@ -53,9 +56,11 @@ def test_valid_replay_graph_stops_at_waiting_approval_without_execution() -> Non
         expected_mode="replay",
         duplicate_email_lookup=no_duplicate,
         planner=planner,
+        checkpointer=InMemorySaver(),
     )
     state = _state(scope_id=str(scope_id), **request.model_dump(mode="json"))
-    output = asyncio.run(graph.ainvoke(state))
+    config = {"configurable": {"thread_id": state["run_id"]}}
+    output = asyncio.run(graph.ainvoke(state, config=config))
 
     assert output["status"] == "WAITING_APPROVAL"
     assert output["plan_version"] == 1
@@ -63,6 +68,28 @@ def test_valid_replay_graph_stops_at_waiting_approval_without_execution() -> Non
     assert output["fixture_id"] == "acme_onboarding"
     assert calls == 1
     assert "customer_id" not in output
+    checkpoint = asyncio.run(graph.aget_state(config))
+    assert checkpoint.next == ("approval",)
+    assert checkpoint.tasks[0].interrupts[0].value["plan_hash"] == output["plan_hash"]
+
+    resumed = asyncio.run(
+        graph.ainvoke(
+            Command(
+                resume={
+                    "run_id": output["run_id"],
+                    "plan_version": output["plan_version"],
+                    "plan_hash": output["plan_hash"],
+                    "approval_id": str(uuid4()),
+                    "decision": "APPROVED",
+                }
+            ),
+            config=config,
+        )
+    )
+    assert resumed["status"] == "WAITING_APPROVAL"
+    assert resumed["approval_committed"] is True
+    assert resumed["approval_id"]
+    assert calls == 1
 
 
 def test_missing_consent_routes_to_needs_input_without_planning() -> None:
@@ -174,14 +201,17 @@ def test_natural_language_graph_extracts_only_explicit_fields() -> None:
         expected_mode="replay",
         duplicate_email_lookup=no_duplicate,
         planner=planner,
+        checkpointer=InMemorySaver(),
+    )
+    state = _state(
+        str(scope_id),
+        request_text=("Onboard Acme Ltd. Our contact is Priya Sharma at priya@acme.test."),
+        consent_confirmed=True,
     )
     output = asyncio.run(
         graph.ainvoke(
-            _state(
-                str(scope_id),
-                request_text=("Onboard Acme Ltd. Our contact is Priya Sharma at priya@acme.test."),
-                consent_confirmed=True,
-            )
+            state,
+            config={"configurable": {"thread_id": state["run_id"]}},
         )
     )
 

@@ -2,11 +2,11 @@
 
 Status: IN_PROGRESS
 Date: 2026-12-16
-Tickets completed: D5.1
+Tickets completed: D5.1, D5.2
 
 ## What we did
 
-Added immutable plan persistence, a protected plan preview, and version/hash-bound approve and reject API routes. The API records who decided and when. Approval does not start execution yet.
+Added immutable plan persistence, a protected plan preview, version/hash-bound approve and reject routes, and a durable approval interrupt/resume path. The API records who decided and when. Resume does not start execution yet.
 
 ## Why we did it
 
@@ -21,7 +21,9 @@ The preview and decision are tied by a canonical SHA-256 digest and plan version
 1. `plan_or_replan_run` recomputes the digest from the graph result and writes a `RunPlan` snapshot with the current version in the same database commit as `WAITING_APPROVAL`.
 2. `GET /api/v1/runs/{run_id}/plan` returns the stored request, ordered steps, digest, mode and planner metadata after deterministic semantic and digest checks.
 3. Approve/reject routes require exact Origin, session CSRF, a private approver role distinct from the requester, the current run version and the exact digest. They lock the run/plan, save the decision, and reject duplicate or stale decisions with HTTP 409.
-4. Rejection sets the run to `REJECTED`. Approval is saved while the run remains `WAITING_APPROVAL`; D5.2 will resume it. Neither route writes customer, CRM or outbox data.
+4. Rejection sets the run to `REJECTED`. Approval is saved while the run remains `WAITING_APPROVAL`.
+5. The graph checkpoints at an approval interrupt. The resume service verifies the current plan, active requester and independent approver, committed approval, and pending checkpoint. It commits before passing a server-built reference through LangGraph `Command(resume=...)`.
+6. The resume endpoint reports `WAITING_APPROVAL` and `execution_started=false`. MCP rechecks active, distinct approver identity at its write boundary. No tool is invoked by resume.
 
 ## How to run and verify it
 
@@ -29,6 +31,7 @@ From `backend` in PowerShell:
 
 ```powershell
 .venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_approvals.py tests/test_run_planning.py --tb=short
+.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests/test_agent_graph.py tests/test_approval_resume.py --tb=short
 .venv\Scripts\python.exe -m ruff check .
 .venv\Scripts\python.exe -m ruff format --check .
 .venv\Scripts\python.exe -m mypy app
@@ -39,10 +42,11 @@ The test DB must be the configured isolated PostgreSQL test target. Approval tes
 ## Actual outputs and evidence
 
 - Focused approval and planning integration tests: **5 passed** against isolated PostgreSQL.
+- Focused durable graph/resume, approval and planning tests: **13 passed** against isolated PostgreSQL; the resume test closed and reopened the Postgres checkpointer before consuming the committed approval.
 - Ruff lint: passed. Ruff emitted access-denied warnings while scanning temporary build/cache directories.
 - Ruff format check: passed, 63 files.
 - Mypy: passed, 40 source files.
-- Full backend suite: 48 tests ran; 42 passed and 6 existing MCP stdio tests failed because subprocess pipe creation returned Windows `PermissionError` / `WinError 5` in this command environment. An initial run also exposed a run-planning fixture cleanup issue from the newly persisted plans; cleanup was fixed and the focused planning test passes.
+- Full backend suite after D5.2: 49 tests ran; 43 passed and 6 MCP stdio tests failed because subprocess pipe creation returned Windows `PermissionError` / `WinError 5` in this command environment. An initial D5.1 run exposed a run-planning fixture cleanup issue from the newly persisted plans; cleanup was fixed and the focused planning test passes.
 - `git diff --check`: passed. Temporary synthetic approval fixtures from the first failed run were removed by username prefix from the isolated test database; no development database business rows were targeted.
 - No model request or business-table write was made by the approval API tests; no email, deployment or billing action occurred.
 
@@ -52,15 +56,15 @@ Plan JSON is revalidated against deterministic semantics and the canonical diges
 
 ## Bugs, blockers and limitations
 
-Approval currently records authorization only. It does not resume LangGraph or change the run to `EXECUTING`; that is D5.2. The complete suite cannot verify MCP stdio behavior here because subprocess pipe creation is denied by the Windows command environment. An existing run-planning fixture needed explicit deletion of persisted `RunPlan` rows and now does so.
+Approval resume now consumes the durable interrupt but does not change the run to `EXECUTING` or invoke MCP; Day 6 adds the execution coordinator. The complete suite cannot verify MCP stdio behavior here because subprocess pipe creation is denied by the Windows command environment. An existing run-planning fixture needed explicit deletion of persisted `RunPlan` rows and now does so.
 
 ## Interview preparation
 
 - **Why hash the plan?** SHA-256 binds the decision to canonical request data, step order and arguments so changed plans cannot reuse approval.
 - **Why persist the preview?** The approver must review the same immutable snapshot later checked by the MCP executor.
 - **Why require a separate approver?** It prevents the requester from granting their own business actions.
-- **Why leave approved runs waiting?** This ticket records the decision only; D5.2 will resume the durable graph with trusted committed approval data.
+- **Why leave approved runs waiting after resume?** The interrupt consumes the committed decision and records its reference; execution starts only when the later execution coordinator verifies claims and begins tool steps.
 
 ## Day exit gate and next step
 
-D5.1 is verified. Day 5 remains in progress because D5.2/D5.3 and the complete exit gate are open. Next ticket: D5.2, durable approval interrupt and authorized resume. Suggested commit after the Day 5 gate: `feat: enforce human approval and execution policy`.
+D5.1 and D5.2 are verified. Day 5 remains in progress because D5.3 and the complete exit gate are open. Next ticket: D5.3, adversarial auth/session isolation and replay simulation checks. Suggested commit after the Day 5 gate: `feat: enforce human approval and execution policy`.

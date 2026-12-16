@@ -9,6 +9,7 @@ from uuid import UUID
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import interrupt
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -36,8 +37,8 @@ def build_planning_graph(
 ) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:
     """Create one in-process graph bound to trusted lookup/planner dependencies.
 
-    It terminates before any approval or business write. A persistent saver is passed
-    by the run service after its schema has been initialized.
+    It checkpoints at the durable approval interrupt and never performs business writes.
+    A persistent saver is passed by the run service after its schema is initialized.
     """
 
     async def prepare(state: AgentState) -> dict[str, object]:
@@ -163,14 +164,42 @@ def build_planning_graph(
     def route_after_plan(state: AgentState) -> Literal["validate", "end"]:
         return "validate" if state["status"] == "PLANNING" else "end"
 
+    def approval(state: AgentState) -> dict[str, object]:
+        """Persist an interrupt until the service supplies a committed approval reference."""
+        decision = interrupt(
+            {
+                "run_id": state["run_id"],
+                "plan_version": state["plan_version"],
+                "plan_hash": state.get("plan_hash"),
+            }
+        )
+        if not isinstance(decision, dict):
+            return _failed("validate", "approval_reference_invalid")
+        approval_id = decision.get("approval_id")
+        if (
+            decision.get("run_id") != state["run_id"]
+            or decision.get("plan_version") != state["plan_version"]
+            or decision.get("plan_hash") != state.get("plan_hash")
+            or decision.get("decision") != "APPROVED"
+            or not isinstance(approval_id, str)
+        ):
+            return _failed("validate", "approval_reference_invalid")
+        try:
+            UUID(approval_id)
+        except ValueError:
+            return _failed("validate", "approval_reference_invalid")
+        return {"approval_id": approval_id, "approval_committed": True}
+
     builder = StateGraph(AgentState)
     builder.add_node("prepare", prepare)
     builder.add_node("plan", plan)
     builder.add_node("validate", validate)
+    builder.add_node("approval", approval)
     builder.add_edge(START, "prepare")
     builder.add_conditional_edges("prepare", route_after_prepare, {"plan": "plan", "end": END})
     builder.add_conditional_edges("plan", route_after_plan, {"validate": "validate", "end": END})
-    builder.add_edge("validate", END)
+    builder.add_edge("validate", "approval")
+    builder.add_edge("approval", END)
     return builder.compile(checkpointer=checkpointer)
 
 

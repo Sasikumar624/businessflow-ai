@@ -8,6 +8,7 @@ from uuid import UUID
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
 from sqlalchemy.engine import make_url
 
 from app.agent.state import AgentState
@@ -28,6 +29,22 @@ async def invoke_checkpointed_graph(
         await graph.ainvoke(
             initial_state,
             config=checkpoint_config(UUID(initial_state["run_id"])),
+        ),
+    )
+
+
+async def resume_checkpointed_graph(
+    graph: CompiledStateGraph[AgentState, None, AgentState, AgentState],
+    *,
+    run_id: UUID,
+    approval_reference: dict[str, object],
+) -> AgentState:
+    """Resume a saved approval interrupt using a server-validated reference."""
+    return cast(
+        AgentState,
+        await graph.ainvoke(
+            Command(resume=approval_reference),
+            config=checkpoint_config(run_id),
         ),
     )
 

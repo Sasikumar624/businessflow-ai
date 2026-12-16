@@ -8,11 +8,17 @@ from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.checkpoints import checkpoint_config, invoke_checkpointed_graph
+from app.agent.checkpoints import (
+    checkpoint_config,
+    invoke_checkpointed_graph,
+    resume_checkpointed_graph,
+)
 from app.agent.graph import canonical_plan_hash
 from app.agent.state import AgentState
-from app.db.models import Run, RunPlan, User, UserSession
-from app.schemas.planning import OnboardingInput
+from app.db.models import Approval, Run, RunPlan, User, UserSession
+from app.llm.errors import PlannerSemanticError
+from app.schemas.planning import NormalizedRequest, OnboardingInput, ProposedPlan
+from app.services.policy import validate_plan_semantics
 
 
 class SessionUnavailableError(Exception):
@@ -191,6 +197,132 @@ async def read_run_checkpoint(
     ):
         raise RunUnavailableError("The run is unavailable")
     return cast(AgentState, state)
+
+
+async def resume_approved_run(
+    session: AsyncSession,
+    *,
+    session_id: UUID,
+    user_id: UUID,
+    run_id: UUID,
+    plan_version: int,
+    plan_hash: str,
+    graph: PlanningGraph,
+) -> AgentState:
+    """Revalidate a committed private approval, commit reads, then resume its interrupt.
+
+    The approval reference is constructed from locked database rows. No caller-supplied
+    approval identifier or decision is passed into the graph.
+    """
+    approver = await _active_owner_session(session, session_id=session_id)
+    if approver is None or approver.role != "approver" or approver.user_id != user_id:
+        raise RunUnavailableError("The run is unavailable")
+    run = await session.scalar(select(Run).where(Run.id == run_id).with_for_update())
+    if run is None:
+        raise RunUnavailableError("The run is unavailable")
+    owner = await _active_owner_session(session, session_id=run.session_id)
+    if owner is None or owner.role != "operator" or owner.user_id == user_id:
+        raise RunUnavailableError("The run is unavailable")
+    if run.status != "WAITING_APPROVAL" or run.current_plan_version != plan_version:
+        raise RunStateConflictError("The approved plan is no longer current")
+
+    plan = await session.scalar(
+        select(RunPlan)
+        .where(RunPlan.run_id == run.id, RunPlan.plan_version == plan_version)
+        .with_for_update()
+    )
+    approval = await session.scalar(
+        select(Approval)
+        .where(
+            Approval.run_id == run.id,
+            Approval.plan_version == plan_version,
+            Approval.decision == "APPROVED",
+            Approval.simulated.is_(False),
+        )
+        .with_for_update()
+    )
+    if plan is None or approval is None or plan.plan_hash.hex() != plan_hash:
+        raise RunStateConflictError("The approved plan is unavailable")
+    if (
+        approval.plan_hash != plan.plan_hash
+        or approval.actor_user_id != user_id
+        or approval.actor_session_id != session_id
+        or not await _active_approver(session, approval)
+    ):
+        raise RunUnavailableError("The run is unavailable")
+    try:
+        normalized = NormalizedRequest.model_validate(plan.normalized_request)
+        proposed = ProposedPlan.model_validate(plan.plan_json)
+        validate_plan_semantics(normalized, proposed)
+    except (ValueError, PlannerSemanticError) as error:
+        raise RunStateConflictError("The approved plan failed validation") from error
+    expected_hash = canonical_plan_hash(
+        run_id=str(run.id),
+        plan_version=plan_version,
+        normalized_request=normalized.model_dump(mode="json"),
+        plan=proposed.model_dump(mode="json"),
+    )
+    if (
+        normalized.consent_confirmed is not True
+        or plan.mode != run.mode
+        or expected_hash != plan_hash
+    ):
+        raise RunStateConflictError("The approved plan failed validation")
+
+    checkpoint = await graph.aget_state(checkpoint_config(run.id))
+    if (
+        not checkpoint.values
+        or checkpoint.values.get("run_id") != str(run.id)
+        or checkpoint.values.get("plan_version") != plan_version
+        or checkpoint.values.get("plan_hash") != plan_hash
+        or "approval" not in checkpoint.next
+        or not checkpoint.tasks
+        or not checkpoint.tasks[0].interrupts
+    ):
+        raise RunStateConflictError("The approval interrupt is unavailable")
+
+    reference: dict[str, object] = {
+        "run_id": str(run.id),
+        "plan_version": plan_version,
+        "plan_hash": plan_hash,
+        "approval_id": str(approval.id),
+        "decision": "APPROVED",
+    }
+    await session.commit()
+    result = await resume_checkpointed_graph(
+        graph,
+        run_id=run.id,
+        approval_reference=reference,
+    )
+    if (
+        result.get("approval_id") != str(approval.id)
+        or result.get("approval_committed") is not True
+        or result.get("plan_hash") != plan_hash
+        or result.get("plan_version") != plan_version
+    ):
+        raise RunStateConflictError("The approval interrupt did not accept the reference")
+    return result
+
+
+async def _active_approver(session: AsyncSession, approval: Approval) -> bool:
+    """Require the original private approval session and active principal."""
+    if approval.actor_user_id is None:
+        return False
+    actor = await session.scalar(
+        select(UserSession)
+        .join(User, User.id == UserSession.user_id)
+        .where(
+            UserSession.id == approval.actor_session_id,
+            UserSession.user_id == approval.actor_user_id,
+            UserSession.role == "approver",
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > datetime.now(UTC),
+            User.role == "approver",
+            User.is_active.is_(True),
+        )
+        .with_for_update()
+    )
+    return actor is not None
 
 
 async def _active_owner_session(

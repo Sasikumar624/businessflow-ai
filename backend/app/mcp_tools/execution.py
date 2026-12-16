@@ -112,7 +112,11 @@ async def execute_approved_step(
         )
         .with_for_update()
     )
-    if approval is None or not await _active_approver(session, approval):
+    if (
+        approval is None
+        or approval.actor_user_id == requester.user_id
+        or not await _active_approver(session, approval)
+    ):
         raise ToolExecutionDenied("execution_not_authorized")
 
     claim = await session.scalar(
