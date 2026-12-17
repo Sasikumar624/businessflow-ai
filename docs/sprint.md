@@ -1,10 +1,10 @@
 # BusinessFlow AI — Sprint Progress
 
 - Baseline: `businessai-agent.md` v1.4
-- Active day: 6
-- Next ticket: D6.4 hosted smoke deployment (MCP diagnostics and Linux-image startup pass locally; hosted startup still needs verification; free-plan memory metrics are unavailable)
+- Active day: 7
+- Next ticket: D7.1 session/login, run list, and request form
 - Overall status: IN_PROGRESS
-- Last code commit: `af31f21` (guarded hosted replay entry path); hosted D6.4 remains incomplete
+- Last code commit: `07a9a7b` (bounded MCP startup budgets for low-CPU instances)
 
 | Day | Status | Evidence / blocker |
 |---|---|---|
@@ -13,8 +13,8 @@
 | 3 | VERIFIED | D3.1–D3.3 and Day 3 exit gate verified: persisted planning state restored in a separate Python process; corrections increment plan versions; unauthorized checkpoint reads are denied. |
 | 4 | VERIFIED | D4.1 schema/migration, D4.2 authorized MCP stdio tools, and D4.3 retry/conflict/concurrency/unknown-tool integration cases passed. |
 | 5 | VERIFIED | Reran the real MCP stdio suite with subprocess permission: 7 passed. The complete backend suite then passed 63 tests; approval, isolation, CSRF, cookie, and no-claim coverage passed. |
-| 6 | IN_PROGRESS | D6.1–D6.3 verified; full backend suite: 66 passed. Local image `/health` passed; sampled memory was 115 MiB. Render deploy of `3e2489b` succeeded; hosted migrations/readiness pass. Read-only live checks after push of `af31f21` returned HTTP 200; OpenAPI contains `POST /api/v1/runs`, and `/health` and `/ready` both pass. The local workspace still targets loopback PostgreSQL (`DATABASE_TARGET=local`), so no hosted account or checkpoint setup was run. Hosted MCP was not exercised and no business rows were written. Ruff and mypy pass; tests were not run in this task. Render Metrics requires paid compute for application memory/CPU; no billing change. |
-| 7 | NOT_STARTED | |
+| 6 | VERIFIED | D6.1–D6.3 verified; full backend suite: 66 passed. D6.4 hosted run `0c5ad83c-1f0a-4705-94f3-c744ce08ee9c` completed on deployed commit `07a9a7b`: report verified 1 customer, 1 CRM record, 1 draft, 0 emails sent, 3 receipts, and 3 attempts. Render Free memory/CPU metrics remain unavailable; no billing change. Production image MCP startup/tool discovery peaked at 275.3 MiB under 512 MiB at 0.1 CPU; Render dashboard metrics unavailable on Free, no billing change. |
+| 7 | NOT_STARTED | D7.1 is next; not started. |
 | 8 | NOT_STARTED | |
 | 9 | NOT_STARTED | |
 | 10 | NOT_STARTED | |
@@ -82,7 +82,7 @@
 
 ## Ticket log — D6.4
 
-- Status: IN_PROGRESS (hosted DB/readiness, replay planning and approval VERIFIED; hosted MCP startup still fails; low-CPU Linux reproduction passes with updated bounded startup budgets; hosted memory measurement remains unavailable)
+- Status: VERIFIED (D6.4 exit gate passed; Render dashboard metrics limitation documented)
 - Objective: build an early backend image and verify a minimal smoke path within the free-only boundary.
 - Files changed: `Dockerfile`, `.dockerignore`, `backend/app/core/config.py`, `backend/app/cli.py`, `backend/app/llm/replay.py`, `backend/app/api/routers/runs.py`, `backend/app/api/schemas/runs.py`, `backend/app/services/runs.py`, `backend/migrations/env.py`, `scripts/checkpoint_setup.py`
 - Implemented: Python 3.12 backend image defaults to `APP_ENV=production`, runs as a non-root user with one Uvicorn worker, and excludes `.env`, virtual environments, tests, and generated files from its build context. A hosted Alembic target is limited to TLS-protected Neon hosts and acquires a transaction advisory lock before upgrading.
@@ -91,8 +91,9 @@
 - New local prerequisites: `POST /api/v1/runs` accepts only the two packaged fixture IDs, requires a private operator replay session plus CSRF/origin, checks checkpoint tables, and delegates planning to `create_fixture_replay_run` in `app/services/runs.py`. The exact plan is retrieved through the existing scoped preview route. `app.cli create-user` now accepts only explicit local or TLS Neon targets and still prompts for passwords; `scripts/checkpoint_setup.py --target hosted` supports separately guarded Neon checkpoint setup. No route directly records approval or writes business data.
 - Checks actually run for these changes: Ruff check and Ruff format check passed for seven touched Python files, including the checkpoint setup script; mypy passed (44 source files). Tests were not run. Commit `af31f21` was pushed; subsequent read-only live checks returned HTTP 200 for `/openapi.json`, which contains `POST /api/v1/runs`, and for `/health` and `/ready`.
 - Review outcome: the route is limited to private replay operators, rejects arbitrary fixture IDs, requires CSRF/origin, and stops before business effects. The exact plan still uses existing version/hash approval and approver resume checks. Invalid fixture files now map to a stable 503 API error. Review and static checks did not exercise the flow against PostgreSQL or MCP.
-- Remaining blockers: hosted MCP startup timed out during transport open/protocol handshake before `list_tools`. Render Free uses 0.1 CPU and 512 MB; the same production image timed out at 0.1 CPU with the former 15/20-second budgets, while it passed at 0.5 CPU. Updated 45/50-second bounded startup budgets now pass local tool discovery at 0.1 CPU. This strongly supports CPU-throttled startup as the cause, but hosted verification is still required. The latest hosted run had 3 attempts, 0 receipts, 0 effects; no LLM key or live mode is needed for replay. Render Free does not expose app memory/CPU metrics. No billing setting changed.
-- Next action: review and commit the bounded timeout fix, then obtain deployment authorization before deploying it. After deployment, create a fresh synthetic replay, review its exact plan, record independent approval, and execute once with a sufficiently long PowerShell request timeout. Do not resume either failed run. Keep D6.4 open until the hosted run verifies receipts and effects; retain the $0 constraint and document unavailable free-plan memory metrics. Render Free CPU specs: [Render compute plans](https://render.com/docs/compute-plans).
+- Limitation: Render Free does not expose application memory/CPU dashboard metrics, but the production-image MCP startup path was sampled locally. The production image MCP startup/tool-discovery path peaked at 275.3 MiB under 512 MiB at 0.1 CPU. Keep spend at ₹0 and do not upgrade. Earlier hosted failures had zero receipts/effects; the latest run completed successfully.
+- Deployment evidence: Render checked out `07a9a7bfb9911bbb1f311b809c3357ce490f72f3` from `main`, built the image, and started the service at 09:36 UTC. The later hosted replay completed with three receipts and verified effects.
+- Next action: D6.4 and Day 6 are verified. D7.1 is next; do not start it until requested. Render Free CPU specs: [Render compute plans](https://render.com/docs/compute-plans).
 
 ### D6.4 status update (2026-12-17)
 
@@ -100,7 +101,7 @@ The prior hosted-setup action is superseded: the user created, previewed and app
 
 The exact new run used `mode=replay`, `model=recorded-fixture`; no LLM API key or `LLM_LIVE_ENABLED=true` is required for this path. Render Free provides 0.1 CPU / 512 MB ([official compute plan specs](https://render.com/docs/compute-plans)). The same Linux image reproduced the handshake timeout at 0.1 CPU with 15-second handshake / 20-second worker-ready limits, while startup succeeded at 0.5 CPU. With the updated bounded limits (45-second handshake, 50-second worker-ready, 15-second `list_tools`), the image completed MCP startup and listed exactly the three allowlisted tools at 0.1 CPU. The check used a dummy database URL and invoked no tool. Ruff, formatting, mypy, and the focused real-stdio zero-write integration test passed after the change. This supports CPU-throttled cold startup as the cause; the fix still needs a hosted verification run.
 
-The MCP lifecycle fix remains in the earlier commit; the timeout-budget adjustment is an uncommitted local change. Next: review and commit that adjustment, obtain deployment authorization before deploying, then create a new synthetic run, review and independently approve its exact plan, and execute once with an adequate PowerShell request timeout. Keep D6.4 **IN_PROGRESS** until hosted receipts/effects verify. Do not retry either failed run. Do not add an LLM key or enable live inference; keep spend at ₹0.
+The MCP lifecycle fix and timeout-budget adjustment are committed in `08f8a0d` and `07a9a7b`. Render logs confirm checkout of full commit `07a9a7bfb9911bbb1f311b809c3357ce490f72f3`, successful image build, and service startup at 09:36 UTC. A fresh, independently approved synthetic replay then completed: report `COMPLETED`, verification passed, 1 customer, 1 CRM record, 1 email draft, 0 emails sent, 3 receipts, 3 attempts; audit records `verification_passed`. The earlier failed runs remain failed and were not retried. No live LLM key was needed. Hosted memory/CPU metrics remain unavailable on Render Free, D6.4 and Day 6 are **VERIFIED**. D7.1 is next and has not started.
 
 ## Ticket log — D4.1
 

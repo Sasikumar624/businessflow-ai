@@ -1,8 +1,8 @@
 # Day 06 — Execution reliability and recovery
 
-Status: IN_PROGRESS  
+Status: VERIFIED
 Date: 2026-12-16  
-Tickets completed: D6.1, D6.2, D6.3; D6.4 local container portion
+Tickets completed: D6.1, D6.2, D6.3, D6.4
 
 ## What we did
 
@@ -83,9 +83,9 @@ Verification: the focused startup-only test passed after the fix; full `tests/te
 
 Day 6 remains **IN_PROGRESS**. A second approved replay, `d9d7e863-71a7-4a8a-b100-4a047d7d5d14`, failed with three attempts, zero receipts, and zero verified effects. Render's phase logs show all attempts timed out during `transport_open_and_protocol_handshake`, before `list_tools`. The run used `mode=replay`, `model=recorded-fixture`; an LLM API key and live inference are unrelated and remain disabled.
 
-Render Free provides 0.1 CPU and 512 MB ([official compute plan specs](https://render.com/docs/compute-plans)). The same production image timed out at 0.1 CPU using the original 15-second handshake and 20-second worker-ready budgets, but passed at 0.5 CPU. With bounded budgets of 45 seconds for handshake, 50 seconds for worker-ready, and 15 seconds for `list_tools`, the Linux image completed MCP startup and listed all three allowlisted tools at 0.1 CPU. That local check used a dummy database URL and invoked no tools. Ruff, formatting, mypy, and the focused startup-only real stdio integration test passed. CPU throttling is the strongest supported cause; hosted verification is still outstanding.
+Render Free provides 0.1 CPU and 512 MB ([official compute plan specs](https://render.com/docs/compute-plans)). The same production image timed out at 0.1 CPU using the original 15-second handshake and 20-second worker-ready budgets, but passed at 0.5 CPU. With bounded budgets of 45 seconds for handshake, 50 seconds for worker-ready, and 15 seconds for `list_tools`, the Linux image completed MCP startup and listed all three allowlisted tools at 0.1 CPU. That local check used a dummy database URL and invoked no tools. Ruff, formatting, mypy, and the focused startup-only real stdio integration test passed. CPU throttling is the strongest supported cause. A subsequent hosted replay on commit 07a9a7b completed successfully; the verified report and audit details follow.
 
-The timeout-budget adjustment is local and uncommitted. Next: review and commit it, obtain separate deployment authorization, then deploy and validate using a new synthetic run with exact-plan independent approval. Do not resume either failed run. Keep D6.4 **IN_PROGRESS**; do not add an LLM key or enable live inference, and keep spend at ₹0. This update supersedes earlier notes that Docker startup reproduction or hosted MCP execution remained unattempted.
+The timeout-budget adjustment is committed as `07a9a7b`. Render logs confirm checkout of full commit `07a9a7bfb9911bbb1f311b809c3357ce490f72f3`, successful image build, and service startup at 09:36 UTC. A fresh, independently approved replay then completed: run `0c5ad83c-1f0a-4705-94f3-c744ce08ee9c` returned COMPLETED with verification passed, 1 customer, 1 CRM record, 1 email draft, 0 emails sent, 3 receipts, and 3 attempts. The audit records `verification_passed`. The two earlier failed runs remain failed and were not retried. No live LLM key was needed. The production image MCP startup/tool-discovery path peaked at 275.3 MiB under its 512 MiB cap at 0.1 CPU. Render dashboard memory/CPU metrics remain unavailable on Free, but D6.4 exit criteria are met; no paid plan was enabled.
 
 ## Interview preparation
 
@@ -96,4 +96,4 @@ The timeout-budget adjustment is local and uncommitted. Next: review and commit 
 
 ## Day exit gate and next step
 
-D6.1–D6.3, local container checks, hosted migrations, and database readiness are verified. Local code now has guarded hosted account/checkpoint setup commands and a private fixture-only run-planning route; Ruff and mypy pass for the touched backend. Commit af31f21 is live: OpenAPI includes POST /api/v1/runs, and read-only checks returned HTTP 200 for OpenAPI, /health, and /ready. Local configuration inspection showed DATABASE_TARGET=local and a loopback database, so no hosted accounts or checkpoint tables were created in this task. Render's free-plan Metrics page does not expose application memory/CPU. Hosted MCP execution was attempted twice and failed before any tool call; reports show zero receipts and zero business effects. Day 6 remains **IN_PROGRESS** until the updated MCP startup passes on Render and a new approved synthetic run verifies receipts and effects. Relevant commits: `909378d`, `3e2489b`, `af31f21`, and `08f8a0d`.
+D6.1–D6.3, local container checks, hosted migrations, and database readiness are verified. Local code now has guarded hosted account/checkpoint setup commands and a private fixture-only run-planning route; Ruff and mypy pass for the touched backend. Commit af31f21 is live: OpenAPI includes POST /api/v1/runs, and read-only checks returned HTTP 200 for OpenAPI, /health, and /ready. Local configuration inspection showed DATABASE_TARGET=local and a loopback database, so no hosted accounts or checkpoint tables were created in this task. Render's free-plan Metrics page does not expose application memory/CPU. Hosted MCP execution initially failed twice with zero effects, then passed on deployed commit 07a9a7b: the new approved run completed with three verified receipts and effects. The production image MCP startup/tool-discovery path peaked at 275.3 MiB under 512 MiB at 0.1 CPU; Render dashboard metrics remain unavailable on Free. Day 6 is **VERIFIED**; D7.1 is next and has not started. Relevant commits: `909378d`, `3e2489b`, `af31f21`, `08f8a0d`, and `07a9a7b`.
