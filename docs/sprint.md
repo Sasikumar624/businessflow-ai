@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 7
-- Next ticket: D7.1 session/login, run list, and request form
+- Next ticket: D7.2 plan preview, correction, approval, and rejection
 - Overall status: IN_PROGRESS
 - Last code commit: `07a9a7b` (bounded MCP startup budgets for low-CPU instances)
 
@@ -14,12 +14,23 @@
 | 4 | VERIFIED | D4.1 schema/migration, D4.2 authorized MCP stdio tools, and D4.3 retry/conflict/concurrency/unknown-tool integration cases passed. |
 | 5 | VERIFIED | Reran the real MCP stdio suite with subprocess permission: 7 passed. The complete backend suite then passed 63 tests; approval, isolation, CSRF, cookie, and no-claim coverage passed. |
 | 6 | VERIFIED | D6.1–D6.3 verified; full backend suite: 66 passed. D6.4 hosted run `0c5ad83c-1f0a-4705-94f3-c744ce08ee9c` completed on deployed commit `07a9a7b`: report verified 1 customer, 1 CRM record, 1 draft, 0 emails sent, 3 receipts, and 3 attempts. Render Free memory/CPU metrics remain unavailable; no billing change. Production image MCP startup/tool discovery peaked at 275.3 MiB under 512 MiB at 0.1 CPU; Render dashboard metrics unavailable on Free, no billing change. |
-| 7 | NOT_STARTED | D7.1 is next; not started. |
+| 7 | IN_PROGRESS | D7.1 verified: login/demo session, scoped run history, and consent-gated synthetic fixture creation are implemented. D7.2 remains next; the Day 7 browser approval/report exit gate is still open. |
 | 8 | NOT_STARTED | |
 | 9 | NOT_STARTED | |
 | 10 | NOT_STARTED | |
 
 ## Ticket log
+
+## Ticket log — D7.1
+
+- Status: VERIFIED (ticket); Day 7 remains IN_PROGRESS.
+- Objective: provide authenticated dashboard entry, a bounded session-scoped run list, and consent-gated synthetic replay fixture creation with server-derived mode and permissions.
+- Files changed: `backend/app/api/routers/auth.py`, `backend/app/api/routers/runs.py`, `backend/app/api/schemas/runs.py`, `backend/app/core/rate_limit.py`, `backend/app/services/runs.py`, `backend/tests/test_auth.py`, `backend/tests/test_runs_api.py`, `frontend/app/page.tsx`, `frontend/app/globals.css`, `frontend/lib/api.ts`, `frontend/lib/types.ts`.
+- Implemented: the static dashboard supports private operator login, isolated replay demo session, logout, visible replay/live mode, API-derived permissions, two fixed synthetic fixtures, explicit consent, and up to 25 recent runs. The API now provides bounded paginated `GET /api/v1/runs`, permits replay fixture creation for isolated demo sessions, enforces consent in its strict request contract, and applies a per-demo-session run limit (10/hour). The existing demo-session creation limit remains (5/hour/client IP). Session run lists are isolated; authorized approvers can list private operator runs. Demo `can_approve` now reflects the current API behavior (false until a supported simulated decision route exists).
+- Commands actually run: from `backend`, `.venv\Scripts\python.exe -m ruff check .` passed (Ruff emitted access-denied scan warnings for pre-existing temporary directories); `.venv\Scripts\python.exe -m ruff format --check .` passed (71 files; same temporary-directory warnings); `.venv\Scripts\python.exe -m mypy app` passed (45 source files); focused `pytest -o addopts= -q -p no:cacheprovider tests/test_runs_api.py tests/test_auth.py` passed (19 tests, one FastAPI telemetry deprecation warning); the full suite run without subprocess permission failed 9 MCP stdio cases with Windows `WinError 5`; the permission-approved rerun `.venv\Scripts\python.exe -m pytest -o addopts= -q -p no:cacheprovider` passed (70 tests, one FastAPI telemetry deprecation warning). From `frontend`, `npm run lint`, `npm run format:check`, and `npm run typecheck` passed; `npm run build` first compiled but hit `spawn EPERM`, then passed after permission was granted (static `/` and `/_not-found` generated). From the repository root, `git diff --check` passed.
+- Integration evidence: the new PostgreSQL/API test created a consent-confirmed Acme replay plan in a demo session, fetched it from that same session's run list and plan route, and observed zero scoped customer rows. It removed the synthetic run, plan, checkpoint, and session rows afterward. A separate test confirmed a second demo session cannot see the first session's runs and that a request with consent false is rejected with HTTP 422.
+- Decisions / limitations: the live mode is displayed from `/me` but cannot be selected or used through this fixture-only request form. The UI does not yet show plan contents or decision controls; D7.2 owns plan preview, correction, approval, rejection, and corresponding demo behavior. Step timelines and reports remain D7.3. No live LLM call, email, deployment, billing change, or business-table write occurred.
+- Next action: D7.2; implement plan preview/correction and version/hash-bound approval or rejection controls using the existing API and CSRF contract. Day 7 remains incomplete until D7.2/D7.3 and its browser exit checks pass.
 
 ## Ticket log — D5.1
 

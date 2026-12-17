@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.checkpoints import open_postgres_checkpointer
 from app.agent.graph import build_planning_graph, canonical_plan_hash
+from app.agent.state import AgentRunStatus
 from app.api.dependencies import AuthContext, get_auth_context, require_csrf
 from app.api.schemas.approvals import (
     ApprovalDecisionRequest,
@@ -19,9 +20,15 @@ from app.api.schemas.approvals import (
     PlanPreview,
 )
 from app.api.schemas.reports import AuditEventResponse, EffectCounts, RunReport
-from app.api.schemas.runs import ReplayRunCreateRequest, ReplayRunCreateResponse
+from app.api.schemas.runs import (
+    ReplayRunCreateRequest,
+    ReplayRunCreateResponse,
+    RunListItem,
+    RunListResponse,
+)
 from app.core.config import get_settings
 from app.core.errors import ApiError
+from app.core.rate_limit import WindowRateLimiter
 from app.db.models import Approval, AuditEvent, Customer, Run, RunPlan, UserSession
 from app.db.session import get_db_session
 from app.llm.base import ProviderResult
@@ -41,6 +48,43 @@ from app.services.verification import verify_and_report_run
 router = APIRouter(prefix="/api/v1/runs", tags=["runs"])
 DbSession = Annotated[AsyncSession, Depends(get_db_session)]
 CurrentAuth = Annotated[AuthContext, Depends(get_auth_context)]
+DEMO_RUN_LIMITER = WindowRateLimiter(limit=10, window_seconds=60 * 60)
+
+
+@router.get("", response_model=RunListResponse)
+async def list_runs(
+    auth: CurrentAuth,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=50)] = 25,
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+) -> RunListResponse:
+    """List a bounded set of runs owned by this session or awaiting this approver."""
+    query = select(Run)
+    if auth.role == "approver":
+        query = query.join(UserSession, UserSession.id == Run.session_id).where(
+            UserSession.role == "operator",
+            UserSession.user_id.is_not(None),
+        )
+    else:
+        query = query.where(Run.session_id == auth.session.id)
+    runs = await db.scalars(
+        query.order_by(Run.created_at.desc(), Run.id.desc()).offset(offset).limit(limit)
+    )
+    return RunListResponse(
+        items=[
+            RunListItem(
+                run_id=run.id,
+                status=cast(AgentRunStatus, run.status),
+                mode=cast(Literal["live", "replay", "local"], run.mode),
+                created_at=run.created_at,
+                plan_version=run.current_plan_version,
+                failure_code=run.failure_code,
+            )
+            for run in runs
+        ],
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.post("", response_model=ReplayRunCreateResponse, status_code=status.HTTP_201_CREATED)
@@ -50,14 +94,16 @@ async def create_replay_run(
     auth: CurrentAuth,
     db: DbSession,
 ) -> ReplayRunCreateResponse:
-    """Create and plan one packaged synthetic fixture for a private replay operator."""
+    """Create and plan one packaged synthetic fixture after explicit consent."""
     require_csrf(request, auth)
-    if auth.role != "operator" or auth.is_demo or auth.user is None:
-        raise ApiError(403, "operator_required", "A private operator session is required.")
-    if auth.session.mode != "replay":
+    if auth.role not in {"operator", "demo"}:
+        raise ApiError(403, "run_creation_forbidden", "This session cannot create replay runs.")
+    if auth.session.mode != "replay" or (auth.role == "operator" and auth.user is None):
         raise ApiError(
             403, "replay_session_required", "This endpoint accepts replay sessions only."
         )
+    if auth.is_demo and not DEMO_RUN_LIMITER.allow(str(auth.session.id)):
+        raise ApiError(429, "demo_run_rate_limited", "Too many replay runs. Try again later.")
 
     settings = get_settings()
     if not settings.database_url:
@@ -69,6 +115,7 @@ async def create_replay_run(
             session_id=auth.session.id,
             scope_id=auth.session.scope_id,
             fixture_id=payload.fixture_id,
+            consent_confirmed=payload.consent_confirmed,
             database_url=settings.database_url,
         )
     except ReplayFixtureError as error:

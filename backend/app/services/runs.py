@@ -62,15 +62,17 @@ async def create_fixture_replay_run(
     session_id: UUID,
     scope_id: UUID,
     fixture_id: str,
+    consent_confirmed: bool,
     database_url: str,
 ) -> tuple[Run, AgentState]:
-    """Create and plan one known fixture for an active private replay operator."""
+    """Create and plan one known fixture for an active replay session after consent."""
     owner = await _active_owner_session(session, session_id=session_id)
     if (
         owner is None
-        or owner.role != "operator"
+        or owner.role not in {"operator", "demo"}
         or owner.mode != "replay"
         or owner.scope_id != scope_id
+        or not consent_confirmed
     ):
         raise RunUnavailableError("The run is unavailable")
 

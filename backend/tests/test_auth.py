@@ -79,6 +79,7 @@ def test_private_login_uses_server_role_and_csrf(private_user, client: TestClien
     assert current.status_code == 200
     assert current.json()["role"] == role
     assert current.json()["can_approve"] == (role == "approver")
+    assert current.json()["can_create_runs"] == (role == "operator")
     assert current.json()["can_use_live"] is False
 
     missing_csrf = client.post("/api/v1/auth/logout", headers={"Origin": TEST_ORIGIN})
@@ -116,7 +117,8 @@ def test_demo_session_isolated_replay_with_simulated_approval(client: TestClient
 
     current = client.get("/api/v1/auth/me")
     assert current.status_code == 200
-    assert current.json()["can_approve"] is True
+    assert current.json()["can_approve"] is False
+    assert current.json()["can_create_runs"] is True
     assert current.json()["can_use_live"] is False
     cookie = response.headers["set-cookie"].lower()
     assert "httponly" in cookie

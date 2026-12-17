@@ -1,5 +1,6 @@
 """Run creation contracts for private, fixture-only replay planning."""
 
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -14,6 +15,7 @@ class ReplayRunCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     fixture_id: Literal["acme_onboarding", "northstar_onboarding"]
+    consent_confirmed: Literal[True]
 
 
 class ReplayRunCreateResponse(BaseModel):
@@ -27,3 +29,26 @@ class ReplayRunCreateResponse(BaseModel):
     fixture_id: Literal["acme_onboarding", "northstar_onboarding"]
     plan_version: int | None
     failure_code: str | None
+
+
+class RunListItem(BaseModel):
+    """Session-scoped run summary without private plan contents."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: UUID
+    status: AgentRunStatus
+    mode: Literal["live", "replay", "local"]
+    created_at: datetime
+    plan_version: int | None
+    failure_code: str | None
+
+
+class RunListResponse(BaseModel):
+    """Bounded page of runs visible to the current authenticated role."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[RunListItem]
+    limit: int
+    offset: int

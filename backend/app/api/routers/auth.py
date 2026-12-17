@@ -1,8 +1,6 @@
 """Private login and isolated replay-demo session endpoints."""
 
 import secrets
-import time
-from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, cast
 from uuid import uuid4
@@ -16,6 +14,7 @@ from app.api.dependencies import AuthContext, get_auth_context, require_allowed_
 from app.api.schemas.auth import AuthResponse, LoginRequest, MeResponse
 from app.core.config import get_settings
 from app.core.errors import ApiError
+from app.core.rate_limit import WindowRateLimiter
 from app.core.security import (
     DEMO_SESSION_TTL_SECONDS,
     SESSION_COOKIE_NAME,
@@ -33,31 +32,6 @@ CurrentAuth = Annotated[AuthContext, Depends(get_auth_context)]
 
 PASSWORD_HASH = PasswordHash.recommended()
 DUMMY_PASSWORD_HASH = PASSWORD_HASH.hash(secrets.token_urlsafe(32))
-
-
-class WindowRateLimiter:
-    """Small bounded per-process limiter for local single-worker endpoints."""
-
-    def __init__(self, limit: int, window_seconds: int, max_keys: int = 2048) -> None:
-        self.limit = limit
-        self.window_seconds = window_seconds
-        self.max_keys = max_keys
-        self._buckets: OrderedDict[str, tuple[float, int]] = OrderedDict()
-
-    def allow(self, key: str) -> bool:
-        now = time.monotonic()
-        bucket = self._buckets.get(key)
-        if bucket is None or now - bucket[0] >= self.window_seconds:
-            self._buckets.pop(key, None)
-            if len(self._buckets) >= self.max_keys:
-                self._buckets.popitem(last=False)
-            self._buckets[key] = (now, 1)
-            return True
-        if bucket[1] >= self.limit:
-            return False
-        self._buckets.move_to_end(key)
-        self._buckets[key] = (bucket[0], bucket[1] + 1)
-        return True
 
 
 LOGIN_LIMITER = WindowRateLimiter(limit=10, window_seconds=15 * 60)
@@ -188,8 +162,8 @@ async def current_session(auth: CurrentAuth, response: Response) -> MeResponse:
         is_demo=is_demo,
         simulated_approval=is_demo,
         csrf_token=csrf_token_for_session(auth.raw_token),
-        can_create_runs=True,
-        can_approve=is_demo or auth.role == "approver",
+        can_create_runs=auth.role in {"operator", "demo"} and auth.session.mode == "replay",
+        can_approve=auth.role == "approver",
         can_use_live=(
             auth.role in {"operator", "approver"}
             and auth.session.mode == "live"
