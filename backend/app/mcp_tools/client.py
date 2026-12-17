@@ -7,7 +7,7 @@ import threading
 from collections.abc import Coroutine
 from concurrent.futures import Future
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from mcp import Client, StdioServerParameters
 from mcp.types import TextContent
@@ -150,7 +150,7 @@ class McpToolClient:
 
     def _thread_main(self) -> None:
         """Run client IO away from Uvicorn's Windows Psycopg selector loop."""
-        loop = asyncio.ProactorEventLoop() if sys.platform == "win32" else asyncio.new_event_loop()
+        loop = _new_mcp_event_loop()
         self._loop = loop
         asyncio.set_event_loop(loop)
         self._stop_event = asyncio.Event()
@@ -239,3 +239,13 @@ class McpToolClient:
         if not self._entered or self._client is None:
             raise McpTransportError("The MCP client is outside its context")
         return self._client
+
+
+def _new_mcp_event_loop() -> asyncio.AbstractEventLoop:
+    """Create a subprocess-capable loop on Windows and the default loop elsewhere."""
+    if sys.platform == "win32":
+        proactor_factory = getattr(asyncio, "ProactorEventLoop", None)
+        if proactor_factory is None:
+            raise RuntimeError("Windows Proactor event loop is unavailable")
+        return cast(asyncio.AbstractEventLoop, proactor_factory())
+    return asyncio.new_event_loop()

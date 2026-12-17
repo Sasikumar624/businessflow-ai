@@ -53,6 +53,12 @@
 - Limitations: no interactive browser walkthrough was performed for refresh/reload, private recovery, sign-out/session isolation, or unauthorized report access. The public replay demo still cannot simulate approval or execution; D7.2 documented that boundary and D7.3 does not weaken it. These open checks keep Day 7 IN_PROGRESS. No live inference, new external message, deployment, billing change, or email delivery occurred.
 - Next action: complete the browser acceptance walkthrough and Day 7 exit review before moving to D8.1.
 
+## CI follow-up — Linux mypy compatibility
+
+- GitHub Actions run #23 for commit `5a87c12` failed only at mypy with `app/mcp_tools/client.py:153: Module has no attribute "ProactorEventLoop"`; the Ubuntu checker does not expose this Windows-only asyncio symbol. The Windows code path is still required because MCP stdio subprocesses cannot run on the API's Psycopg selector loop.
+- `McpToolClient` now obtains the Windows Proactor loop through a guarded dynamic lookup and returns it as `asyncio.AbstractEventLoop`; non-Windows platforms still use `asyncio.new_event_loop()`. This removes the cross-platform typing error without changing the runtime loop selection.
+- Verification: the CI command is now explicitly `python -m mypy --platform linux app run_api.py`; that CI-equivalent command passed (46 source files). Ruff check and format check passed (71 files); the focused real MCP startup test passed on Windows; the full PostgreSQL-backed backend suite exited successfully. One existing FastAPI telemetry deprecation warning remains.
+
 ## Ticket log — D5.1
 
 - Status: VERIFIED (ticket); Day 5 remains IN_PROGRESS.

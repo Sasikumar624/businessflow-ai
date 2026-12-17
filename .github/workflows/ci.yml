@@ -50,7 +50,7 @@ jobs:
         run: python -m ruff check app migrations run_api.py tests
       - name: Run mypy
         working-directory: backend
-        run: python -m mypy app run_api.py
+        run: python -m mypy --platform linux app run_api.py
 
   frontend:
     runs-on: ubuntu-latest
