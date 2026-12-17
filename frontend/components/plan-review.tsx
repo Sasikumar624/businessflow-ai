@@ -54,7 +54,7 @@ export function PlanReview({
       <div className="plan-review-heading">
         <div>
           <div className="panel-kicker">EXACT PLAN PREVIEW</div>
-          <h3 id="plan-review-title">Review before deciding</h3>
+          <h3 id="plan-review-title">Review this plan</h3>
         </div>
         <button className="text-button" type="button" onClick={onClose}>
           Close
@@ -106,16 +106,17 @@ export function PlanReview({
           Plan version <strong>{plan.plan_version}</strong> ·{" "}
           {plan.mode.toUpperCase()} mode
         </span>
+        <span>Approval fingerprint</span>
         <code>{plan.plan_hash}</code>
       </div>
 
       {canCorrect && (
         <div className="plan-correction">
           <div>
-            <strong>Need to correct the request?</strong>
+            <strong>Need to change the sample?</strong>
             <p>
-              Choose another packaged example. This creates a new plan version
-              and invalidates this preview’s approval digest.
+              Choose another example to make a new plan. Any earlier approval
+              will no longer apply to the changed plan.
             </p>
           </div>
           <label htmlFor="correction-fixture">Replacement sample</label>
@@ -159,8 +160,8 @@ export function PlanReview({
       {session.can_approve ? (
         <div className="decision-actions">
           <p>
-            These actions are bound to the exact version and digest shown above.
-            Approval starts the authorized execution path.
+            Approval applies only to the plan shown above. An authorized
+            approver must review it before the sandbox records are created.
           </p>
           {approvalCommitted ? (
             <button
@@ -195,8 +196,8 @@ export function PlanReview({
       ) : (
         <p className="decision-hint">
           {session.is_demo
-            ? "Replay demo sessions can preview and correct fixtures. Approval requires a separately authenticated approver."
-            : "An authorized approver must sign in to approve or reject this plan."}
+            ? "You can review or change this sample. A separate authorized approver must approve the plan."
+            : "A separate authorized approver must sign in to approve or reject this plan."}
         </p>
       )}
     </section>

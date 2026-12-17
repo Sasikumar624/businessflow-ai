@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { PlanReview } from "../components/plan-review";
 import { api, ApiError } from "../lib/api";
@@ -50,6 +51,39 @@ function formatDate(value: string): string {
 
 function statusClass(status: string): string {
   return `status status-${status.toLowerCase()}`;
+}
+
+function runStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    QUEUED: "Queued",
+    PLANNING: "Preparing plan",
+    NEEDS_INPUT: "Needs more information",
+    WAITING_APPROVAL: "Waiting for approval",
+    EXECUTING: "In progress",
+    COMPLETED: "Complete",
+    REJECTED: "Rejected",
+    FAILED: "Failed",
+  };
+  return labels[status] ?? status.toLowerCase().replaceAll("_", " ");
+}
+
+function stepStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    PENDING: "Waiting",
+    IN_PROGRESS: "In progress",
+    SUCCEEDED: "Complete",
+    FAILED: "Failed",
+  };
+  return labels[status] ?? status.toLowerCase().replaceAll("_", " ");
+}
+
+function stepToolLabel(tool: string): string {
+  const labels: Record<string, string> = {
+    create_customer: "Create customer record",
+    upsert_crm: "Add to CRM",
+    draft_welcome_email: "Prepare welcome email",
+  };
+  return labels[tool] ?? tool.toLowerCase().replaceAll("_", " ");
 }
 
 export default function HomePage() {
@@ -255,7 +289,7 @@ export default function HomePage() {
     setNotice("");
     try {
       const created = await api.createReplayRun(fixtureId, csrfToken);
-      setNotice(`Replay run created: ${created.run_id}`);
+      setNotice(`Sample plan created: ${created.run_id}`);
       setConsentConfirmed(false);
       const history = await api.listRuns();
       setRuns(history.items);
@@ -383,7 +417,13 @@ export default function HomePage() {
       <header className="topbar">
         <Link className="brand" href="/" aria-label="BusinessFlow AI home">
           <span className="brand-mark" aria-hidden="true">
-            B
+            <Image
+              src="/brand/businessflow-mark.png"
+              alt=""
+              width={42}
+              height={42}
+              priority
+            />
           </span>
           <span>
             BusinessFlow <strong>AI</strong>
@@ -414,13 +454,13 @@ export default function HomePage() {
 
       <section className="intro">
         <div>
-          <p className="eyebrow">CUSTOMER ONBOARDING WORKSPACE</p>
+          <p className="eyebrow">SAFE CUSTOMER ONBOARDING</p>
           <h1>
-            Every onboarding step, <span>in clear view.</span>
+            Onboard customers <span>with confidence.</span>
           </h1>
           <p className="intro-copy">
-            Create a synthetic request, inspect its progress, and keep a person
-            in control of every business action.
+            Review each step before anything is saved. An authorized person must
+            approve the exact plan before business records are created.
           </p>
         </div>
         <div className="safety-note">
@@ -428,7 +468,7 @@ export default function HomePage() {
             ✓
           </span>
           <span>
-            <strong>Human controlled</strong>
+            <strong>People stay in control</strong>
             <br />
             Nothing is written before approval.
           </span>
@@ -448,21 +488,21 @@ export default function HomePage() {
 
       {loading ? (
         <section className="loading-card" aria-live="polite">
-          Checking your secure session…
+          Checking your session…
         </section>
       ) : !session ? (
         <section className="login-grid">
           <div className="panel demo-panel">
             <div className="panel-kicker">START HERE</div>
-            <h2>Explore a replay</h2>
+            <h2>Try a sample request</h2>
             <p>
-              Use a private, isolated session with packaged synthetic examples.
-              Replay is deterministic and does not call an LLM.
+              Explore fictional customer examples using saved results. This demo
+              does not call live AI or create business records.
             </p>
             <ul className="feature-list">
-              <li>Two synthetic onboarding fixtures</li>
-              <li>Session-scoped run history</li>
-              <li>No account or model key required</li>
+              <li>Two fictional customer examples</li>
+              <li>Your activity stays in your session</li>
+              <li>No account or AI key needed</li>
             </ul>
             <button
               className="button button-primary button-wide"
@@ -470,16 +510,16 @@ export default function HomePage() {
               disabled={busy}
               onClick={() => void authenticate(true)}
             >
-              {busy ? "Starting session…" : "Start replay demo"}
+              {busy ? "Starting session…" : "Open replay demo"}
               <span aria-hidden="true">→</span>
             </button>
           </div>
 
           <div className="panel login-panel">
             <div className="panel-kicker">PRIVATE WORKSPACE</div>
-            <h2>Operator sign in</h2>
+            <h2>Staff sign in</h2>
             <p>
-              Use an account provisioned by the local project administrator.
+              Sign in with a staff account set up by the project administrator.
             </p>
             <form
               className="stack-form"
@@ -524,15 +564,15 @@ export default function HomePage() {
               <div className="section-heading">
                 <div>
                   <div className="panel-kicker">NEW REQUEST</div>
-                  <h2>Start with a synthetic example</h2>
+                  <h2>Create a sample plan</h2>
                 </div>
                 <span className="step-count">
                   01 <span>/ 03</span>
                 </span>
               </div>
               <p className="panel-description">
-                Choose a known fixture. The planner will use its recorded,
-                validated output in replay mode.
+                Choose an example. Replay mode uses a saved result; it does not
+                send a request to live AI.
               </p>
 
               {session.can_create_runs && session.mode === "replay" ? (
@@ -540,7 +580,7 @@ export default function HomePage() {
                   className="stack-form request-form"
                   onSubmit={(event) => void createRun(event)}
                 >
-                  <label htmlFor="fixture">Sample request</label>
+                  <label htmlFor="fixture">Example customer</label>
                   <select
                     id="fixture"
                     value={fixtureId}
@@ -580,8 +620,8 @@ export default function HomePage() {
                       required
                     />
                     <span>
-                      I confirm this synthetic contact has consented to
-                      onboarding and processing.
+                      I confirm this fictional contact has agreed to onboarding
+                      and data processing.
                     </span>
                   </label>
                   <button
@@ -589,12 +629,12 @@ export default function HomePage() {
                     type="submit"
                     disabled={busy || !consentConfirmed}
                   >
-                    {busy ? "Creating run…" : "Create replay run"}
+                    {busy ? "Creating plan…" : "Create sample plan"}
                     <span aria-hidden="true">→</span>
                   </button>
                   <p className="form-footnote">
-                    This records a replay plan only. No customer, CRM, or email
-                    draft records are created here.
+                    This saves a sample plan only. It does not create a
+                    customer, business record, or email draft.
                   </p>
                 </form>
               ) : (
@@ -614,11 +654,11 @@ export default function HomePage() {
             </div>
 
             <aside className="panel access-panel">
-              <div className="panel-kicker">SESSION ACCESS</div>
-              <h2>What this session can do</h2>
+              <div className="panel-kicker">YOUR ACCESS</div>
+              <h2>What you can do</h2>
               <dl className="capability-list">
                 <div>
-                  <dt>Mode</dt>
+                  <dt>Processing mode</dt>
                   <dd>
                     <span className={`mode-chip mode-${session.mode}`}>
                       <span className="mode-dot" />
@@ -631,7 +671,7 @@ export default function HomePage() {
                   <dd>{session.is_demo ? "Replay demo" : session.role}</dd>
                 </div>
                 <div>
-                  <dt>Create replay request</dt>
+                  <dt>Create sample plan</dt>
                   <dd>{session.can_create_runs ? "Allowed" : "Not allowed"}</dd>
                 </div>
                 <div>
@@ -639,7 +679,7 @@ export default function HomePage() {
                   <dd>{session.can_approve ? "Allowed" : "Not allowed"}</dd>
                 </div>
                 <div>
-                  <dt>Live inference</dt>
+                  <dt>Live AI calls</dt>
                   <dd>
                     {session.can_use_live
                       ? "Enabled for this session"
@@ -648,7 +688,7 @@ export default function HomePage() {
                 </div>
               </dl>
               <p className="access-footnote">
-                Permissions come from the API session. This page cannot grant
+                Access is set by your signed-in session. This page cannot add
                 access.
               </p>
             </aside>
@@ -658,7 +698,7 @@ export default function HomePage() {
             <div className="section-heading history-heading">
               <div>
                 <div className="panel-kicker">WORKSPACE ACTIVITY</div>
-                <h2>Your recent runs</h2>
+                <h2>Recent activity</h2>
               </div>
               <span className="history-count">
                 {runs.length} {runs.length === 1 ? "run" : "runs"}
@@ -707,8 +747,8 @@ export default function HomePage() {
               <section className="report-panel" aria-live="polite">
                 <div className="section-heading">
                   <div>
-                    <div className="panel-kicker">PERSISTED RUN REPORT</div>
-                    <h3>Execution evidence</h3>
+                    <div className="panel-kicker">SAVED RUN SUMMARY</div>
+                    <h3>What happened</h3>
                   </div>
                   <button
                     className="text-button"
@@ -725,7 +765,7 @@ export default function HomePage() {
                   </button>
                 </div>
                 <p>
-                  <strong>{activeReport.status.replaceAll("_", " ")}</strong> ·{" "}
+                  <strong>{runStatusLabel(activeReport.status)}</strong> ·{" "}
                   {activeReport.mode} ·{" "}
                   {activeReport.verification_passed
                     ? "Verification passed"
@@ -734,10 +774,10 @@ export default function HomePage() {
                       : "Verification pending"}
                 </p>
                 <p>
-                  {activeReport.effects.customers_created} customers ·{" "}
-                  {activeReport.effects.crm_records_written} CRM records ·{" "}
-                  {activeReport.effects.email_drafts_created} email drafts ·{" "}
-                  {activeReport.effects.emails_sent} emails sent
+                  {activeReport.effects.customers_created} customers created ·{" "}
+                  {activeReport.effects.crm_records_written} CRM records added ·{" "}
+                  {activeReport.effects.email_drafts_created} email drafts saved
+                  · {activeReport.effects.emails_sent} emails sent
                 </p>
                 <p>
                   {activeReport.receipt_count} receipts ·{" "}
@@ -750,11 +790,11 @@ export default function HomePage() {
                   {activeReport.steps.map((step) => (
                     <li key={step.step_id}>
                       <span className={statusClass(step.state)}>
-                        {step.state.replaceAll("_", " ")}
+                        {stepStatusLabel(step.state)}
                       </span>{" "}
-                      <strong>{step.tool.replaceAll("_", " ")}</strong>
+                      <strong>{stepToolLabel(step.tool)}</strong>
                       <span>
-                        {step.attempts.length} attempts
+                        {step.attempts.length} tries
                         {step.receipt
                           ? ` · receipt ${step.receipt.receipt_id.slice(0, 8)} · ${step.receipt.verified ? "verified" : "unverified"}`
                           : " · no receipt"}
@@ -811,7 +851,7 @@ export default function HomePage() {
           BUSINESSFLOW AI <span className="footer-separator">/</span> SYNTHETIC
           SANDBOX
         </span>
-        <span>Replay is visibly separate from live inference.</span>
+        <span>Replay uses saved examples. Live AI is separate.</span>
       </footer>
     </main>
   );
@@ -834,14 +874,14 @@ function RunRow({
         ↗
       </div>
       <div className="run-main">
-        <strong>Onboarding request</strong>
+        <strong>Customer onboarding request</strong>
         <span>
           {formatDate(run.created_at)} <span className="run-dot">·</span>{" "}
           {run.run_id}
         </span>
       </div>
       <span className={statusClass(run.status)}>
-        {run.status.replaceAll("_", " ")}
+        {runStatusLabel(run.status)}
       </span>
       <span className={`mode-chip mode-${run.mode}`}>
         <span className="mode-dot" />
