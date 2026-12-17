@@ -31,6 +31,9 @@ SAFE_TOOL_ERRORS = frozenset(
     }
 )
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
+MCP_TRANSPORT_STARTUP_TIMEOUT_SECONDS = 45
+MCP_WORKER_READY_TIMEOUT_SECONDS = 50
+MCP_LIST_TOOLS_TIMEOUT_SECONDS = 15
 
 
 class McpTransportError(Exception):
@@ -81,7 +84,7 @@ class McpToolClient:
     async def __aenter__(self) -> "McpToolClient":
         """Start the server process and open the official MCP client session."""
         await asyncio.to_thread(self._thread.start)
-        ready = await asyncio.to_thread(self._ready.wait, 20)
+        ready = await asyncio.to_thread(self._ready.wait, MCP_WORKER_READY_TIMEOUT_SECONDS)
         if not ready:
             logger.warning(
                 "MCP startup timed out run_id=%s plan_version=%d phase=worker_ready",
@@ -164,12 +167,12 @@ class McpToolClient:
         entered = False
         try:
             self._startup_phase = "transport_open_and_protocol_handshake"
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(MCP_TRANSPORT_STARTUP_TIMEOUT_SECONDS):
                 await client.__aenter__()
             entered = True
             self._client = client
             self._startup_phase = "list_tools"
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(MCP_LIST_TOOLS_TIMEOUT_SECONDS):
                 listing = await client.list_tools()
             self._startup_phase = "validate_tool_allowlist"
             names = tuple(tool.name for tool in listing.tools)
