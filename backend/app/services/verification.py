@@ -52,6 +52,9 @@ class RunReportData:
     receipt_count: int
     attempt_count: int
     failure_code: str | None
+    plan_version: int
+    plan_hash: str
+    steps: list[dict[str, object]]
 
 
 async def verify_and_report_run(
@@ -116,6 +119,60 @@ async def verify_and_report_run(
             )
             await session.commit()
     counts = await _verified_effect_counts(session, receipts)
+    try:
+        proposed = ProposedPlan.model_validate(plan.plan_json)
+    except ValueError:
+        proposed = ProposedPlan(steps=[])
+    verified = complete or (
+        run.status == "COMPLETED"
+        and await _all_effects_match(session, run_id=run_id, plan=plan, receipts=receipts)
+    )
+    by_step_attempts: dict[str, list[StepAttempt]] = {}
+    for attempt in sorted(attempts, key=lambda item: (item.cycle, item.attempt_number)):
+        by_step_attempts.setdefault(attempt.step_id, []).append(attempt)
+    by_step_receipt = {receipt.step_id: receipt for receipt in receipts}
+    steps: list[dict[str, object]] = []
+    for step in proposed.steps:
+        step_attempts = by_step_attempts.get(step.step_id, [])
+        last_outcome = step_attempts[-1].outcome if step_attempts else None
+        receipt = by_step_receipt.get(step.step_id)
+        state = "PENDING"
+        if receipt is not None and verified:
+            state = "SUCCEEDED"
+        elif last_outcome == "STARTED" or (receipt is not None and run.status == "EXECUTING"):
+            state = "IN_PROGRESS"
+        elif last_outcome in {"FAILED", "TIMED_OUT", "SUCCEEDED"} or receipt is not None:
+            state = "FAILED"
+        steps.append(
+            {
+                "step_id": step.step_id,
+                "tool": step.tool,
+                "state": state,
+                "attempts": [
+                    {
+                        "step_id": item.step_id,
+                        "cycle": item.cycle,
+                        "attempt_number": item.attempt_number,
+                        "outcome": item.outcome,
+                        "error_code": item.error_code,
+                        "started_at": item.started_at,
+                        "finished_at": item.finished_at,
+                    }
+                    for item in step_attempts
+                ],
+                "receipt": (
+                    {
+                        "receipt_id": receipt.id,
+                        "record_table": receipt.record_table,
+                        "record_id": receipt.record_id,
+                        "committed_at": receipt.committed_at,
+                        "verified": verified,
+                    }
+                    if receipt is not None
+                    else None
+                ),
+            }
+        )
     return RunReportData(
         run_id=run.id,
         status=run.status,
@@ -132,6 +189,9 @@ async def verify_and_report_run(
         receipt_count=len(receipts),
         attempt_count=len(attempts),
         failure_code=run.failure_code,
+        plan_version=plan.plan_version,
+        plan_hash=plan.plan_hash.hex(),
+        steps=steps,
     )
 
 

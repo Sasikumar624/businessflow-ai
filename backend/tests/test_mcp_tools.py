@@ -492,6 +492,16 @@ async def _recover_and_verify_fixture(
             run_id=fixture.run_id,
             actor_session_id=fixture.approver_session_id,
         )
+        assert report.verification_passed is True
+        assert [step["state"] for step in report.steps] == [
+            "SUCCEEDED",
+            "SUCCEEDED",
+            "SUCCEEDED",
+        ]
+        assert all(
+            isinstance(step["receipt"], dict) and step["receipt"]["verified"] is True
+            for step in report.steps
+        )
         first_attempt = await session.scalar(
             select(StepAttempt).where(
                 StepAttempt.run_id == fixture.run_id,

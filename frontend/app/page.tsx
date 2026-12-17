@@ -5,7 +5,13 @@ import type { FormEvent } from "react";
 import Link from "next/link";
 import { PlanReview } from "../components/plan-review";
 import { api, ApiError } from "../lib/api";
-import type { PlanPreview, RunSummary, SessionInfo } from "../lib/types";
+import type {
+  AuditEvent,
+  PlanPreview,
+  RunReport,
+  RunSummary,
+  SessionInfo,
+} from "../lib/types";
 
 type FixtureId = "acme_onboarding" | "northstar_onboarding";
 
@@ -51,6 +57,8 @@ export default function HomePage() {
   const [csrfToken, setCsrfToken] = useState("");
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [activePlan, setActivePlan] = useState<PlanPreview | null>(null);
+  const [activeReport, setActiveReport] = useState<RunReport | null>(null);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [correctionFixtureId, setCorrectionFixtureId] = useState<FixtureId>(
     "northstar_onboarding",
   );
@@ -74,11 +82,34 @@ export default function HomePage() {
       setCsrfToken(current.csrf_token);
       const history = await api.listRuns();
       setRuns(history.items);
+      const requestedRun = new URLSearchParams(window.location.search).get(
+        "run",
+      );
+      if (
+        requestedRun &&
+        history.items.some((run) => run.run_id === requestedRun)
+      ) {
+        const [report, audit] = await Promise.all([
+          api.runReport(requestedRun),
+          api.runAudit(requestedRun),
+        ]);
+        setActiveReport(report);
+        setAuditEvents(audit);
+      } else {
+        setActiveReport(null);
+        setAuditEvents([]);
+        if (requestedRun) window.history.replaceState(null, "", "/");
+      }
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 401) {
         setSession(null);
         setCsrfToken("");
         setRuns([]);
+        setActiveReport(null);
+        setAuditEvents([]);
+        setActivePlan(null);
+        setApprovalCommitted(false);
+        window.history.replaceState(null, "", "/");
       } else {
         setError(errorMessage(reason));
       }
@@ -86,6 +117,76 @@ export default function HomePage() {
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (
+      !activeReport ||
+      !["PLANNING", "EXECUTING"].includes(activeReport.status)
+    )
+      return;
+    const timer = window.setInterval(() => {
+      void loadReport(activeReport.run_id);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [activeReport]);
+
+  async function loadReport(runId: string) {
+    try {
+      const [report, audit] = await Promise.all([
+        api.runReport(runId),
+        api.runAudit(runId),
+      ]);
+      setActiveReport(report);
+      setAuditEvents(audit);
+      window.history.replaceState(
+        null,
+        "",
+        `/?run=${encodeURIComponent(runId)}`,
+      );
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        setSession(null);
+        setCsrfToken("");
+        setRuns([]);
+        setActiveReport(null);
+        setAuditEvents([]);
+        setActivePlan(null);
+        setApprovalCommitted(false);
+        window.history.replaceState(null, "", "/");
+      } else setError(errorMessage(reason));
+    }
+  }
+
+  async function recoverRun(report: RunReport) {
+    if (
+      !session?.can_approve ||
+      !report.resume_eligible ||
+      report.plan_version === null ||
+      !report.plan_hash
+    )
+      return;
+    setBusy(true);
+    setError("");
+    try {
+      await api.resumeRun(
+        report.run_id,
+        report.plan_version,
+        report.plan_hash,
+        csrfToken,
+      );
+      await Promise.all([
+        loadReport(report.run_id),
+        api.listRuns().then((history) => setRuns(history.items)),
+      ]);
+      setNotice(
+        "Recovery request completed. The report reflects persisted execution evidence.",
+      );
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     void Promise.resolve().then(refreshDashboard);
@@ -103,6 +204,11 @@ export default function HomePage() {
       const created = useDemo
         ? await api.createDemoSession()
         : await api.login(username, password);
+      setActivePlan(null);
+      setApprovalCommitted(false);
+      setActiveReport(null);
+      setAuditEvents([]);
+      window.history.replaceState(null, "", "/");
       setCsrfToken(created.csrf_token);
       setPassword("");
       const current = await api.currentSession();
@@ -128,6 +234,11 @@ export default function HomePage() {
       setSession(null);
       setCsrfToken("");
       setRuns([]);
+      setActiveReport(null);
+      setAuditEvents([]);
+      setActivePlan(null);
+      setApprovalCommitted(false);
+      window.history.replaceState(null, "", "/");
       setNotice("You have signed out.");
     } catch (reason) {
       setError(errorMessage(reason));
@@ -568,6 +679,7 @@ export default function HomePage() {
                     key={run.run_id}
                     run={run}
                     onReview={() => void reviewPlan(run.run_id)}
+                    onReport={() => void loadReport(run.run_id)}
                     isReviewing={activePlan?.run_id === run.run_id}
                   />
                 ))}
@@ -590,6 +702,97 @@ export default function HomePage() {
                   setApprovalCommitted(false);
                 }}
               />
+            )}
+            {activeReport && session && (
+              <section className="report-panel" aria-live="polite">
+                <div className="section-heading">
+                  <div>
+                    <div className="panel-kicker">PERSISTED RUN REPORT</div>
+                    <h3>Execution evidence</h3>
+                  </div>
+                  <button
+                    className="text-button"
+                    type="button"
+                    onClick={() => {
+                      setActiveReport(null);
+                      setAuditEvents([]);
+                      setActivePlan(null);
+                      setApprovalCommitted(false);
+                      window.history.replaceState(null, "", "/");
+                    }}
+                  >
+                    Close
+                  </button>
+                </div>
+                <p>
+                  <strong>{activeReport.status.replaceAll("_", " ")}</strong> ·{" "}
+                  {activeReport.mode} ·{" "}
+                  {activeReport.verification_passed
+                    ? "Verification passed"
+                    : activeReport.status === "FAILED"
+                      ? "Verification failed"
+                      : "Verification pending"}
+                </p>
+                <p>
+                  {activeReport.effects.customers_created} customers ·{" "}
+                  {activeReport.effects.crm_records_written} CRM records ·{" "}
+                  {activeReport.effects.email_drafts_created} email drafts ·{" "}
+                  {activeReport.effects.emails_sent} emails sent
+                </p>
+                <p>
+                  {activeReport.receipt_count} receipts ·{" "}
+                  {activeReport.attempt_count} attempts
+                  {activeReport.failure_code
+                    ? ` · ${activeReport.failure_code}`
+                    : ""}
+                </p>
+                <ol className="step-timeline">
+                  {activeReport.steps.map((step) => (
+                    <li key={step.step_id}>
+                      <span className={statusClass(step.state)}>
+                        {step.state.replaceAll("_", " ")}
+                      </span>{" "}
+                      <strong>{step.tool.replaceAll("_", " ")}</strong>
+                      <span>
+                        {step.attempts.length} attempts
+                        {step.receipt
+                          ? ` · receipt ${step.receipt.receipt_id.slice(0, 8)} · ${step.receipt.verified ? "verified" : "unverified"}`
+                          : " · no receipt"}
+                      </span>
+                      {step.attempts.map((attempt, index) => (
+                        <small
+                          key={`${step.step_id}-${attempt.cycle}-${attempt.attempt_number}-${index}`}
+                        >
+                          Cycle {attempt.cycle}, attempt{" "}
+                          {attempt.attempt_number}: {attempt.outcome}
+                          {attempt.error_code ? ` (${attempt.error_code})` : ""}
+                        </small>
+                      ))}
+                    </li>
+                  ))}
+                </ol>
+                {session.can_approve && activeReport.resume_eligible && (
+                  <button
+                    className="button button-secondary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void recoverRun(activeReport)}
+                  >
+                    {busy ? "Recovering…" : "Resume approved run"}
+                  </button>
+                )}
+                <h4>Audit history</h4>
+                <ol className="audit-list">
+                  {auditEvents.map((event) => (
+                    <li key={event.id}>
+                      <strong>{event.event_type.replaceAll("_", " ")}</strong>
+                      <span>{formatDate(event.created_at)}</span>
+                      <small>{JSON.stringify(event.metadata)}</small>
+                    </li>
+                  ))}
+                </ol>
+                {auditEvents.length === 0 && <p>No audit events recorded.</p>}
+              </section>
             )}
             <button
               className="refresh-button"
@@ -617,10 +820,12 @@ export default function HomePage() {
 function RunRow({
   run,
   onReview,
+  onReport,
   isReviewing,
 }: {
   run: RunSummary;
   onReview: () => void;
+  onReport: () => void;
   isReviewing: boolean;
 }) {
   return (
@@ -655,6 +860,9 @@ function RunRow({
           {isReviewing ? "Plan open" : "Review plan"}
         </button>
       )}
+      <button className="run-review-button" type="button" onClick={onReport}>
+        View report
+      </button>
     </article>
   );
 }

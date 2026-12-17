@@ -159,6 +159,15 @@ def test_valid_approval_is_durable_but_does_not_execute(client: TestClient) -> N
         assert report.status_code == 200
         assert report.json()["status"] == "WAITING_APPROVAL"
         assert report.json()["verification_passed"] is False
+        assert report.json()["plan_version"] == 1
+        assert report.json()["plan_hash"] == preview["plan_hash"]
+        assert report.json()["resume_eligible"] is False
+        assert [step["state"] for step in report.json()["steps"]] == [
+            "PENDING",
+            "PENDING",
+            "PENDING",
+        ]
+        assert all(step["receipt"] is None for step in report.json()["steps"])
         assert report.json()["effects"] == {
             "customers_created": 0,
             "crm_records_written": 0,

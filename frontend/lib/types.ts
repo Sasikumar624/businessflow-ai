@@ -43,6 +43,52 @@ export interface RunListResponse {
   offset: number;
 }
 
+export interface RunReport {
+  run_id: string;
+  status: RunStatus;
+  mode: RunMode;
+  verification_passed: boolean;
+  effects: {
+    customers_created: number;
+    crm_records_written: number;
+    email_drafts_created: number;
+    emails_sent: 0;
+  };
+  receipt_count: number;
+  attempt_count: number;
+  failure_code: string | null;
+  plan_version: number | null;
+  plan_hash: string | null;
+  resume_eligible: boolean;
+  steps: {
+    step_id: string;
+    tool: string;
+    state: "PENDING" | "IN_PROGRESS" | "SUCCEEDED" | "FAILED";
+    attempts: {
+      cycle: number;
+      attempt_number: number;
+      outcome: string;
+      error_code: string | null;
+      started_at: string;
+      finished_at: string | null;
+    }[];
+    receipt: {
+      receipt_id: string;
+      record_table: string;
+      record_id: string;
+      committed_at: string;
+      verified: boolean;
+    } | null;
+  }[];
+}
+
+export interface AuditEvent {
+  id: string;
+  event_type: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
 export interface ReplayRunCreateResponse {
   run_id: string;
   status: RunStatus;

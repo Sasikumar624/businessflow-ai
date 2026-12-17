@@ -6,6 +6,8 @@ import type {
   PlanPreview,
   ReplayRunCreateResponse,
   RunListResponse,
+  RunReport,
+  AuditEvent,
   SessionInfo,
 } from "./types";
 
@@ -97,6 +99,53 @@ function isRunList(value: unknown): value is RunListResponse {
     ) &&
     typeof value.limit === "number" &&
     typeof value.offset === "number"
+  );
+}
+
+function isRunReport(value: unknown): value is RunReport {
+  return (
+    isRecord(value) &&
+    typeof value.run_id === "string" &&
+    isRunStatus(value.status) &&
+    isMode(value.mode) &&
+    typeof value.verification_passed === "boolean" &&
+    isRecord(value.effects) &&
+    typeof value.effects.customers_created === "number" &&
+    typeof value.effects.crm_records_written === "number" &&
+    typeof value.effects.email_drafts_created === "number" &&
+    value.effects.emails_sent === 0 &&
+    typeof value.receipt_count === "number" &&
+    typeof value.attempt_count === "number" &&
+    (typeof value.failure_code === "string" || value.failure_code === null) &&
+    (typeof value.plan_version === "number" || value.plan_version === null) &&
+    (typeof value.plan_hash === "string" || value.plan_hash === null) &&
+    typeof value.resume_eligible === "boolean" &&
+    Array.isArray(value.steps) &&
+    value.steps.every(
+      (step: unknown) =>
+        isRecord(step) &&
+        typeof step.step_id === "string" &&
+        typeof step.tool === "string" &&
+        ["PENDING", "IN_PROGRESS", "SUCCEEDED", "FAILED"].includes(
+          String(step.state),
+        ) &&
+        Array.isArray(step.attempts) &&
+        (step.receipt === null || isRecord(step.receipt)),
+    )
+  );
+}
+
+function isAuditEvents(value: unknown): value is AuditEvent[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (event: unknown) =>
+        isRecord(event) &&
+        typeof event.id === "string" &&
+        typeof event.event_type === "string" &&
+        isRecord(event.metadata) &&
+        typeof event.created_at === "string",
+    )
   );
 }
 
@@ -274,6 +323,16 @@ export const api = {
       headers: { "X-CSRF-Token": csrfToken },
     }),
   listRuns: () => requestJson("/api/v1/runs?limit=25&offset=0", isRunList),
+  runReport: (runId: string) =>
+    requestJson(
+      `/api/v1/runs/${encodeURIComponent(runId)}/report`,
+      isRunReport,
+    ),
+  runAudit: (runId: string) =>
+    requestJson(
+      `/api/v1/runs/${encodeURIComponent(runId)}/audit?limit=50`,
+      isAuditEvents,
+    ),
   createReplayRun: (
     fixtureId: "acme_onboarding" | "northstar_onboarding",
     csrfToken: string,

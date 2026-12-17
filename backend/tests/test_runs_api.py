@@ -27,20 +27,31 @@ def test_run_history_is_session_scoped_and_paginated(client: TestClient) -> None
     second = second_client.post("/api/v1/auth/demo", headers={"Origin": TEST_ORIGIN}).json()
     first_id = UUID(first["session_id"])
     second_id = UUID(second["session_id"])
-    run_ids = {uuid4(), uuid4(), uuid4()}
+    first_run_ids = [uuid4(), uuid4()]
+    second_run_id = uuid4()
 
     async def seed_and_clean() -> None:
         async with database.session_factory() as db:
             db.add_all(
                 [
-                    Run(id=run_ids.pop(), session_id=first_id, status="NEEDS_INPUT", mode="replay"),
                     Run(
-                        id=run_ids.pop(),
+                        id=first_run_ids[0],
+                        session_id=first_id,
+                        status="NEEDS_INPUT",
+                        mode="replay",
+                    ),
+                    Run(
+                        id=first_run_ids[1],
                         session_id=first_id,
                         status="WAITING_APPROVAL",
                         mode="replay",
                     ),
-                    Run(id=run_ids.pop(), session_id=second_id, status="COMPLETED", mode="replay"),
+                    Run(
+                        id=second_run_id,
+                        session_id=second_id,
+                        status="COMPLETED",
+                        mode="replay",
+                    ),
                 ]
             )
             await db.commit()
@@ -59,6 +70,10 @@ def test_run_history_is_session_scoped_and_paginated(client: TestClient) -> None
     assert len(outsider_page.json()["items"]) == 1
     assert first_page.json()["limit"] == 1
     assert first_page.json()["offset"] == 0
+    outsider_report = second_client.get(f"/api/v1/runs/{first_run_ids[0]}/report")
+    outsider_audit = second_client.get(f"/api/v1/runs/{first_run_ids[0]}/audit")
+    assert outsider_report.status_code == 404
+    assert outsider_audit.status_code == 404
 
     own_ids = first_ids | second_page_ids
 

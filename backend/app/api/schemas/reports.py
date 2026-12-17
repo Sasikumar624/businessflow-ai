@@ -16,6 +16,32 @@ class EffectCounts(BaseModel):
     emails_sent: Literal[0] = 0
 
 
+class StepAttemptReport(BaseModel):
+    step_id: str
+    cycle: int
+    attempt_number: int
+    outcome: str
+    error_code: str | None
+    started_at: datetime
+    finished_at: datetime | None
+
+
+class StepReceiptReport(BaseModel):
+    receipt_id: UUID
+    record_table: str
+    record_id: UUID
+    committed_at: datetime
+    verified: bool
+
+
+class StepProgressReport(BaseModel):
+    step_id: str
+    tool: str
+    state: Literal["PENDING", "IN_PROGRESS", "SUCCEEDED", "FAILED"]
+    attempts: list[StepAttemptReport]
+    receipt: StepReceiptReport | None
+
+
 class RunReport(BaseModel):
     """Deterministic status derived from stored receipts and current business rows."""
 
@@ -38,6 +64,10 @@ class RunReport(BaseModel):
     receipt_count: int = Field(ge=0)
     attempt_count: int = Field(ge=0)
     failure_code: str | None
+    plan_version: int | None = None
+    plan_hash: str | None = None
+    resume_eligible: bool = False
+    steps: list[StepProgressReport] = Field(default_factory=list)
 
 
 class AuditEventResponse(BaseModel):

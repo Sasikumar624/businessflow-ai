@@ -19,7 +19,12 @@ from app.api.schemas.approvals import (
     ApprovalResumeResponse,
     PlanPreview,
 )
-from app.api.schemas.reports import AuditEventResponse, EffectCounts, RunReport
+from app.api.schemas.reports import (
+    AuditEventResponse,
+    EffectCounts,
+    RunReport,
+    StepProgressReport,
+)
 from app.api.schemas.runs import (
     ReplayRunCreateRequest,
     ReplayRunCreateResponse,
@@ -222,6 +227,7 @@ async def run_report(run_id: UUID, auth: CurrentAuth, db: DbSession) -> RunRepor
             receipt_count=0,
             attempt_count=0,
             failure_code=run.failure_code,
+            resume_eligible=False,
         )
     data = await verify_and_report_run(
         db, run_id=run.id, actor_session_id=auth.session.id, finalize=False
@@ -251,6 +257,11 @@ async def run_report(run_id: UUID, auth: CurrentAuth, db: DbSession) -> RunRepor
         receipt_count=data.receipt_count,
         attempt_count=data.attempt_count,
         failure_code=data.failure_code,
+        plan_version=data.plan_version,
+        plan_hash=data.plan_hash,
+        resume_eligible=run.status == "EXECUTING"
+        or (run.status == "FAILED" and run.failure_stage == "execute"),
+        steps=[StepProgressReport.model_validate(step) for step in data.steps],
     )
 
 
@@ -284,8 +295,11 @@ async def run_audit(
 async def preview_plan(run_id: UUID, auth: CurrentAuth, db: DbSession) -> PlanPreview:
     """Return the persisted exact plan only to its owner or an authorized approver."""
     run = await _accessible_run(db, run_id=run_id, auth=auth)
-    if run.status != "WAITING_APPROVAL" or run.current_plan_version is None:
-        raise ApiError(409, "run_not_waiting_approval", "The run has no pending plan.")
+    if (
+        run.status not in {"WAITING_APPROVAL", "EXECUTING", "FAILED"}
+        or run.current_plan_version is None
+    ):
+        raise ApiError(409, "run_plan_unavailable", "The run has no available plan.")
     plan = await _current_plan(db, run)
     _validate_stored_plan(run, plan)
     return PlanPreview(

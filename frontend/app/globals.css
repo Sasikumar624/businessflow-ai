@@ -895,3 +895,42 @@ select:focus-visible {
     display: none;
   }
 }
+.report-panel {
+  margin-top: 1.5rem;
+  padding: 1.5rem;
+  border: 1px solid var(--line, #dce3e8);
+  border-radius: 16px;
+  background: #fbfcfd;
+}
+
+.step-timeline,
+.audit-list {
+  display: grid;
+  gap: 0.85rem;
+  padding-left: 1.25rem;
+}
+.step-timeline li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.35rem 0.75rem;
+  padding: 0.8rem;
+  border: 1px solid #e3e9ed;
+  border-radius: 10px;
+}
+.step-timeline li > span,
+.step-timeline li > small {
+  grid-column: 2;
+  color: #586875;
+}
+.audit-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1rem;
+  color: #586875;
+}
+.audit-list small {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+  color: #71808b;
+}
