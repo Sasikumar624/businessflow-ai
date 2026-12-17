@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
+import { PlanReview } from "../components/plan-review";
 import { api, ApiError } from "../lib/api";
-import type { RunSummary, SessionInfo } from "../lib/types";
+import type { PlanPreview, RunSummary, SessionInfo } from "../lib/types";
 
 type FixtureId = "acme_onboarding" | "northstar_onboarding";
 
@@ -49,6 +50,12 @@ export default function HomePage() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [csrfToken, setCsrfToken] = useState("");
   const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [activePlan, setActivePlan] = useState<PlanPreview | null>(null);
+  const [correctionFixtureId, setCorrectionFixtureId] = useState<FixtureId>(
+    "northstar_onboarding",
+  );
+  const [correctionConsent, setCorrectionConsent] = useState(false);
+  const [approvalCommitted, setApprovalCommitted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -141,6 +148,114 @@ export default function HomePage() {
       setConsentConfirmed(false);
       const history = await api.listRuns();
       setRuns(history.items);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reviewPlan(runId: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const plan = await api.previewPlan(runId);
+      setActivePlan(plan);
+      setApprovalCommitted(false);
+      setCorrectionFixtureId(
+        plan.normalized_request.company_name === "Acme Ltd"
+          ? "northstar_onboarding"
+          : "acme_onboarding",
+      );
+      setCorrectionConsent(false);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function replanSelectedRun() {
+    if (!activePlan || !correctionConsent) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api.replanFixture(
+        activePlan.run_id,
+        correctionFixtureId,
+        csrfToken,
+      );
+      const updatedPlan = await api.previewPlan(activePlan.run_id);
+      setActivePlan(updatedPlan);
+      setApprovalCommitted(false);
+      setCorrectionConsent(false);
+      setRuns((await api.listRuns()).items);
+      setNotice(
+        `Plan updated to version ${updatedPlan.plan_version}. The previous plan digest is no longer current.`,
+      );
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decidePlan(decision: "approve" | "reject" | "resume") {
+    if (!activePlan) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      if (decision === "reject") {
+        await api.decideRun(
+          activePlan.run_id,
+          decision,
+          activePlan.plan_version,
+          activePlan.plan_hash,
+          csrfToken,
+        );
+        setNotice("Plan rejected. No business records were written.");
+        setActivePlan(null);
+        setRuns((await api.listRuns()).items);
+      } else {
+        if (decision === "approve") {
+          try {
+            await api.decideRun(
+              activePlan.run_id,
+              decision,
+              activePlan.plan_version,
+              activePlan.plan_hash,
+              csrfToken,
+            );
+          } catch (reason) {
+            if (
+              !(reason instanceof ApiError) ||
+              reason.code !== "decision_already_recorded"
+            ) {
+              throw reason;
+            }
+          }
+          setApprovalCommitted(true);
+        }
+        const execution = await api.resumeRun(
+          activePlan.run_id,
+          activePlan.plan_version,
+          activePlan.plan_hash,
+          csrfToken,
+        );
+        setNotice(
+          execution.status === "COMPLETED"
+            ? `Approval verified. Run completed with ${execution.receipt_count} execution receipts.`
+            : execution.status === "FAILED"
+              ? `Approval recorded, but execution failed (${execution.failure_code ?? "unknown error"}).`
+              : `Approval recorded. Run status: ${execution.status}.`,
+        );
+        setActivePlan(null);
+        setApprovalCommitted(false);
+        setRuns((await api.listRuns()).items);
+      }
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -449,9 +564,32 @@ export default function HomePage() {
             ) : (
               <div className="run-list">
                 {runs.map((run) => (
-                  <RunRow key={run.run_id} run={run} />
+                  <RunRow
+                    key={run.run_id}
+                    run={run}
+                    onReview={() => void reviewPlan(run.run_id)}
+                    isReviewing={activePlan?.run_id === run.run_id}
+                  />
                 ))}
               </div>
+            )}
+            {activePlan && session && (
+              <PlanReview
+                plan={activePlan}
+                session={session}
+                busy={busy}
+                approvalCommitted={approvalCommitted}
+                correctionFixtureId={correctionFixtureId}
+                correctionConsent={correctionConsent}
+                onCorrectionFixtureChange={setCorrectionFixtureId}
+                onCorrectionConsentChange={setCorrectionConsent}
+                onReplan={() => void replanSelectedRun()}
+                onDecision={(decision) => void decidePlan(decision)}
+                onClose={() => {
+                  setActivePlan(null);
+                  setApprovalCommitted(false);
+                }}
+              />
             )}
             <button
               className="refresh-button"
@@ -476,7 +614,15 @@ export default function HomePage() {
   );
 }
 
-function RunRow({ run }: { run: RunSummary }) {
+function RunRow({
+  run,
+  onReview,
+  isReviewing,
+}: {
+  run: RunSummary;
+  onReview: () => void;
+  isReviewing: boolean;
+}) {
   return (
     <article className="run-row">
       <div className="run-glyph" aria-hidden="true">
@@ -498,6 +644,16 @@ function RunRow({ run }: { run: RunSummary }) {
       </span>
       {run.failure_code && (
         <span className="failure-code">{run.failure_code}</span>
+      )}
+      {run.status === "WAITING_APPROVAL" && (
+        <button
+          className="run-review-button"
+          type="button"
+          onClick={onReview}
+          aria-pressed={isReviewing}
+        >
+          {isReviewing ? "Plan open" : "Review plan"}
+        </button>
       )}
     </article>
   );

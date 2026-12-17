@@ -114,6 +114,62 @@ async def create_fixture_replay_run(
     return run, result
 
 
+async def replan_fixture_run(
+    session: AsyncSession,
+    *,
+    session_id: UUID,
+    scope_id: UUID,
+    run_id: UUID,
+    fixture_id: str,
+    consent_confirmed: bool,
+    database_url: str,
+) -> AgentState:
+    """Replace a pending replay run with a newly selected packaged fixture."""
+    owner = await _active_owner_session(session, session_id=session_id)
+    if (
+        owner is None
+        or owner.role not in {"operator", "demo"}
+        or owner.mode != "replay"
+        or owner.scope_id != scope_id
+        or not consent_confirmed
+    ):
+        raise RunUnavailableError("The run is unavailable")
+
+    replay_planner = ReplayPlanner()
+    fixture_request = replay_planner.request_for_fixture(fixture_id=fixture_id)
+    onboarding_input = OnboardingInput.model_validate(fixture_request.model_dump(mode="json"))
+
+    async def duplicate_lookup(lookup_scope_id: UUID, email: str) -> bool:
+        return (
+            await session.scalar(
+                select(Customer.id).where(
+                    Customer.scope_id == lookup_scope_id,
+                    Customer.contact_email == email,
+                )
+            )
+        ) is not None
+
+    async def planner(normalized: NormalizedRequest) -> ProviderResult:
+        return plan_replay(normalized, fixture_id=fixture_id)
+
+    async with open_postgres_checkpointer(database_url) as checkpointer:
+        await checkpointer.aget_tuple(checkpoint_config(UUID(int=0)))
+        graph = build_planning_graph(
+            expected_scope_id=owner.scope_id,
+            expected_mode="replay",
+            duplicate_email_lookup=duplicate_lookup,
+            planner=planner,
+            checkpointer=checkpointer,
+        )
+        return await plan_or_replan_run(
+            session,
+            session_id=owner.id,
+            run_id=run_id,
+            onboarding_input=onboarding_input,
+            graph=graph,
+        )
+
+
 async def read_scoped_run(session: AsyncSession, *, session_id: UUID, run_id: UUID) -> Run | None:
     """Read a run only when its owning server session matches the trusted scope."""
     return await session.scalar(select(Run).where(Run.id == run_id, Run.session_id == session_id))

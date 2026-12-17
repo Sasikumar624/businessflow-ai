@@ -52,6 +52,64 @@ export interface ReplayRunCreateResponse {
   failure_code: string | null;
 }
 
+export interface PlanPreview {
+  run_id: string;
+  plan_version: number;
+  plan_hash: string;
+  normalized_request: {
+    company_name: string;
+    contact_name: string;
+    contact_email: string;
+    consent_confirmed: true;
+  };
+  plan: { steps: PlanStep[] };
+  mode: "live" | "replay";
+  model: string | null;
+  prompt_version: string | null;
+}
+
+export type PlanStep =
+  | {
+      step_id: "create_customer";
+      tool: "create_customer";
+      arguments: {
+        company_name: string;
+        contact_name: string;
+        contact_email: string;
+      };
+    }
+  | {
+      step_id: "upsert_crm";
+      tool: "upsert_crm";
+      arguments: { contact_email: string };
+    }
+  | {
+      step_id: "draft_welcome_email";
+      tool: "draft_welcome_email";
+      arguments: { contact_email: string; subject: string; body: string };
+    };
+
+export interface ApprovalDecisionResponse {
+  run_id: string;
+  plan_version: number;
+  plan_hash: string;
+  decision: "APPROVED" | "REJECTED";
+  decided_at: string;
+  simulated: boolean;
+}
+
+export interface ApprovalResumeResponse {
+  run_id: string;
+  plan_version: number;
+  plan_hash: string;
+  approval_id: string;
+  status: "EXECUTING" | "COMPLETED" | "FAILED";
+  approval_committed: true;
+  execution_started: true;
+  receipt_count: number;
+  failure_code: string | null;
+}
+
 export interface ApiErrorEnvelope {
   error?: {
     code?: string;

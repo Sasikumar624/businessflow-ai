@@ -112,6 +112,19 @@ def test_demo_creates_scoped_fixture_plan_without_business_writes(client: TestCl
         preview = client.get(f"/api/v1/runs/{created_run_id}/plan")
         assert preview.status_code == 200
         assert preview.json()["normalized_request"]["consent_confirmed"] is True
+        original_hash = preview.json()["plan_hash"]
+
+        corrected = client.post(
+            f"/api/v1/runs/{created_run_id}/replan",
+            headers={"Origin": TEST_ORIGIN, "X-CSRF-Token": session["csrf_token"]},
+            json={"fixture_id": "northstar_onboarding", "consent_confirmed": True},
+        )
+        assert corrected.status_code == 200
+        assert corrected.json()["plan_version"] == 2
+        updated_preview = client.get(f"/api/v1/runs/{created_run_id}/plan")
+        assert updated_preview.status_code == 200
+        assert updated_preview.json()["plan_hash"] != original_hash
+        assert updated_preview.json()["normalized_request"]["company_name"] == "Northstar Labs"
 
         async def scoped_customer_count() -> int:
             async with database.session_factory() as db:

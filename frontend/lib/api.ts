@@ -1,6 +1,9 @@
 import type {
   AuthResponse,
   ApiErrorEnvelope,
+  ApprovalDecisionResponse,
+  ApprovalResumeResponse,
+  PlanPreview,
   ReplayRunCreateResponse,
   RunListResponse,
   SessionInfo,
@@ -110,6 +113,81 @@ function isReplayRun(value: unknown): value is ReplayRunCreateResponse {
   );
 }
 
+function isPlanStep(value: unknown): boolean {
+  if (!isRecord(value) || !isRecord(value.arguments)) return false;
+  if (value.tool === "create_customer") {
+    return (
+      value.step_id === "create_customer" &&
+      typeof value.arguments.company_name === "string" &&
+      typeof value.arguments.contact_name === "string" &&
+      typeof value.arguments.contact_email === "string"
+    );
+  }
+  if (value.tool === "upsert_crm") {
+    return (
+      value.step_id === "upsert_crm" &&
+      typeof value.arguments.contact_email === "string"
+    );
+  }
+  return (
+    value.tool === "draft_welcome_email" &&
+    value.step_id === "draft_welcome_email" &&
+    typeof value.arguments.contact_email === "string" &&
+    typeof value.arguments.subject === "string" &&
+    typeof value.arguments.body === "string"
+  );
+}
+
+function isPlanPreview(value: unknown): value is PlanPreview {
+  return (
+    isRecord(value) &&
+    typeof value.run_id === "string" &&
+    typeof value.plan_version === "number" &&
+    typeof value.plan_hash === "string" &&
+    /^[a-f0-9]{64}$/.test(value.plan_hash) &&
+    isRecord(value.normalized_request) &&
+    typeof value.normalized_request.company_name === "string" &&
+    typeof value.normalized_request.contact_name === "string" &&
+    typeof value.normalized_request.contact_email === "string" &&
+    value.normalized_request.consent_confirmed === true &&
+    isRecord(value.plan) &&
+    Array.isArray(value.plan.steps) &&
+    value.plan.steps.every(isPlanStep) &&
+    (value.mode === "live" || value.mode === "replay") &&
+    (typeof value.model === "string" || value.model === null) &&
+    (typeof value.prompt_version === "string" || value.prompt_version === null)
+  );
+}
+
+function isApprovalDecision(value: unknown): value is ApprovalDecisionResponse {
+  return (
+    isRecord(value) &&
+    typeof value.run_id === "string" &&
+    typeof value.plan_version === "number" &&
+    typeof value.plan_hash === "string" &&
+    (value.decision === "APPROVED" || value.decision === "REJECTED") &&
+    typeof value.decided_at === "string" &&
+    typeof value.simulated === "boolean"
+  );
+}
+
+function isApprovalResume(value: unknown): value is ApprovalResumeResponse {
+  return (
+    isRecord(value) &&
+    typeof value.run_id === "string" &&
+    typeof value.plan_version === "number" &&
+    typeof value.plan_hash === "string" &&
+    typeof value.approval_id === "string" &&
+    (value.status === "EXECUTING" ||
+      value.status === "COMPLETED" ||
+      value.status === "FAILED") &&
+    value.approval_committed === true &&
+    value.execution_started === true &&
+    typeof value.receipt_count === "number" &&
+    (typeof value.failure_code === "string" || value.failure_code === null)
+  );
+}
+
 function errorEnvelope(value: unknown): ApiErrorEnvelope {
   if (!isRecord(value) || !isRecord(value.error)) return {};
   const { code, message } = value.error;
@@ -205,4 +283,63 @@ export const api = {
       headers: { "X-CSRF-Token": csrfToken },
       body: JSON.stringify({ fixture_id: fixtureId, consent_confirmed: true }),
     }),
+  previewPlan: (runId: string) =>
+    requestJson(
+      `/api/v1/runs/${encodeURIComponent(runId)}/plan`,
+      isPlanPreview,
+    ),
+  replanFixture: (
+    runId: string,
+    fixtureId: "acme_onboarding" | "northstar_onboarding",
+    csrfToken: string,
+  ) =>
+    requestJson(
+      `/api/v1/runs/${encodeURIComponent(runId)}/replan`,
+      isReplayRun,
+      {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({
+          fixture_id: fixtureId,
+          consent_confirmed: true,
+        }),
+      },
+    ),
+  decideRun: (
+    runId: string,
+    decision: "approve" | "reject",
+    planVersion: number,
+    planHash: string,
+    csrfToken: string,
+  ) =>
+    requestJson(
+      `/api/v1/runs/${encodeURIComponent(runId)}/${decision}`,
+      isApprovalDecision,
+      {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({
+          plan_version: planVersion,
+          plan_hash: planHash,
+        }),
+      },
+    ),
+  resumeRun: (
+    runId: string,
+    planVersion: number,
+    planHash: string,
+    csrfToken: string,
+  ) =>
+    requestJson(
+      `/api/v1/runs/${encodeURIComponent(runId)}/resume`,
+      isApprovalResume,
+      {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({
+          plan_version: planVersion,
+          plan_hash: planHash,
+        }),
+      },
+    ),
 };

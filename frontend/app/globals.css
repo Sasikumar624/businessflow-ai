@@ -592,6 +592,209 @@ select:focus-visible {
   color: #9b5148;
   font-size: 9px;
 }
+.run-review-button {
+  flex: none;
+  padding: 7px 9px;
+  color: #176c49;
+  background: #eff7f1;
+  border: 1px solid #dcebe0;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 750;
+}
+.run-review-button:hover,
+.run-review-button[aria-pressed="true"] {
+  background: #e3f2e8;
+}
+.plan-review {
+  margin-top: 17px;
+  padding: 20px;
+  background: #fbfdfb;
+  border: 1px solid #dfeae2;
+  border-radius: 9px;
+}
+.plan-review-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+}
+.plan-review-heading h3 {
+  margin: 0;
+  color: #1f4232;
+  font-size: 16px;
+  letter-spacing: -0.025em;
+}
+.plan-request-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 17px;
+  padding: 13px;
+  background: #fff;
+  border: 1px solid #e7eee9;
+  border-radius: 7px;
+}
+.plan-request-summary div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+.plan-request-summary span {
+  color: #88968e;
+  font-size: 9px;
+}
+.plan-request-summary strong {
+  overflow-wrap: anywhere;
+  color: #355343;
+  font-size: 10px;
+}
+.plan-steps {
+  display: grid;
+  gap: 9px;
+  margin: 15px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.plan-steps > li {
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid #e7eee9;
+  border-radius: 7px;
+}
+.plan-step-number {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  color: #28714d;
+  background: #eaf5ee;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 800;
+}
+.plan-step-content {
+  min-width: 0;
+  flex: 1;
+}
+.plan-step-content > strong {
+  color: #355343;
+  font-size: 11px;
+}
+.plan-step-content dl {
+  display: grid;
+  gap: 5px;
+  margin: 9px 0 0;
+}
+.plan-step-content dl > div {
+  display: grid;
+  grid-template-columns: minmax(85px, 0.3fr) 1fr;
+  gap: 8px;
+}
+.plan-step-content dt {
+  color: #87968d;
+  font-size: 9px;
+  text-transform: capitalize;
+}
+.plan-step-content dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: #526c5d;
+  font-size: 9px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.plan-binding {
+  display: grid;
+  gap: 7px;
+  margin-top: 12px;
+  color: #6b7d72;
+  font-size: 9px;
+}
+.plan-binding strong {
+  color: #315c42;
+}
+.plan-binding code {
+  overflow-wrap: anywhere;
+  padding: 8px 9px;
+  color: #597061;
+  background: #f1f5f2;
+  border-radius: 5px;
+  font-size: 8px;
+}
+.plan-correction {
+  display: grid;
+  gap: 9px;
+  margin-top: 15px;
+  padding: 14px;
+  background: #fff;
+  border: 1px solid #e6ede8;
+  border-radius: 7px;
+}
+.plan-correction strong {
+  color: #385745;
+  font-size: 11px;
+}
+.plan-correction p,
+.decision-actions p {
+  margin: 5px 0 2px;
+  color: #7f8f85;
+  font-size: 10px;
+  line-height: 1.55;
+}
+.plan-correction > label:not(.consent-row) {
+  color: #526c5d;
+  font-size: 10px;
+  font-weight: 700;
+}
+.plan-correction select {
+  min-height: 37px;
+  padding: 7px 10px;
+  color: #294638;
+  background: white;
+  border: 1px solid #d8e2dc;
+  border-radius: 6px;
+  font-size: 10px;
+}
+.plan-correction .button {
+  justify-self: start;
+  min-height: 36px;
+  font-size: 10px;
+}
+.decision-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  margin-top: 15px;
+  padding-top: 14px;
+  border-top: 1px solid #e8efea;
+}
+.decision-actions > p {
+  max-width: 350px;
+  margin: 0;
+}
+.decision-actions > div {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+.decision-actions .button {
+  min-height: 37px;
+  font-size: 10px;
+}
+.decision-hint {
+  margin: 15px 0 0;
+  padding-top: 13px;
+  border-top: 1px solid #e8efea;
+  color: #7c8d82 !important;
+  font-size: 10px !important;
+}
 .refresh-button {
   display: block;
   margin: 10px 0 0 auto;
@@ -646,6 +849,19 @@ select:focus-visible {
   }
   .run-row .status {
     margin-left: 44px;
+  }
+  .run-review-button {
+    margin-left: 44px;
+  }
+  .plan-request-summary {
+    grid-template-columns: 1fr;
+  }
+  .decision-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .decision-actions > div {
+    flex-wrap: wrap;
   }
   .page-footer {
     flex-direction: column;

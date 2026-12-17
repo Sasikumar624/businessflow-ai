@@ -18,6 +18,10 @@ class ReplayRunCreateRequest(BaseModel):
     consent_confirmed: Literal[True]
 
 
+class ReplayRunReplanRequest(ReplayRunCreateRequest):
+    """Replace a pending replay request with one explicitly selected fixture."""
+
+
 class ReplayRunCreateResponse(BaseModel):
     """Created replay run metadata; callers fetch the exact plan through the preview route."""
 
@@ -29,6 +33,10 @@ class ReplayRunCreateResponse(BaseModel):
     fixture_id: Literal["acme_onboarding", "northstar_onboarding"]
     plan_version: int | None
     failure_code: str | None
+
+
+class ReplayRunReplanResponse(ReplayRunCreateResponse):
+    """New pending plan metadata after an authorized fixture correction."""
 
 
 class RunListItem(BaseModel):

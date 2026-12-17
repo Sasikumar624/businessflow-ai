@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 7
-- Next ticket: D7.2 plan preview, correction, approval, and rejection
+- Next ticket: D7.3 step timeline, report, recovery, and scoped session handling
 - Overall status: IN_PROGRESS
 - Last code commit: `07a9a7b` (bounded MCP startup budgets for low-CPU instances)
 
@@ -14,7 +14,7 @@
 | 4 | VERIFIED | D4.1 schema/migration, D4.2 authorized MCP stdio tools, and D4.3 retry/conflict/concurrency/unknown-tool integration cases passed. |
 | 5 | VERIFIED | Reran the real MCP stdio suite with subprocess permission: 7 passed. The complete backend suite then passed 63 tests; approval, isolation, CSRF, cookie, and no-claim coverage passed. |
 | 6 | VERIFIED | D6.1–D6.3 verified; full backend suite: 66 passed. D6.4 hosted run `0c5ad83c-1f0a-4705-94f3-c744ce08ee9c` completed on deployed commit `07a9a7b`: report verified 1 customer, 1 CRM record, 1 draft, 0 emails sent, 3 receipts, and 3 attempts. Render Free memory/CPU metrics remain unavailable; no billing change. Production image MCP startup/tool discovery peaked at 275.3 MiB under 512 MiB at 0.1 CPU; Render dashboard metrics unavailable on Free, no billing change. |
-| 7 | IN_PROGRESS | D7.1 verified: login/demo session, scoped run history, and consent-gated synthetic fixture creation are implemented. D7.2 remains next; the Day 7 browser approval/report exit gate is still open. |
+| 7 | IN_PROGRESS | D7.1 and D7.2 verified. Plan preview, fixture correction, exact-plan private approval/rejection, and authorized resume are wired. D7.3 remains; public demo approval simulation and browser report/recovery flows are still incomplete. |
 | 8 | NOT_STARTED | |
 | 9 | NOT_STARTED | |
 | 10 | NOT_STARTED | |
@@ -31,6 +31,17 @@
 - Integration evidence: the new PostgreSQL/API test created a consent-confirmed Acme replay plan in a demo session, fetched it from that same session's run list and plan route, and observed zero scoped customer rows. It removed the synthetic run, plan, checkpoint, and session rows afterward. A separate test confirmed a second demo session cannot see the first session's runs and that a request with consent false is rejected with HTTP 422.
 - Decisions / limitations: the live mode is displayed from `/me` but cannot be selected or used through this fixture-only request form. The UI does not yet show plan contents or decision controls; D7.2 owns plan preview, correction, approval, rejection, and corresponding demo behavior. Step timelines and reports remain D7.3. No live LLM call, email, deployment, billing change, or business-table write occurred.
 - Next action: D7.2; implement plan preview/correction and version/hash-bound approval or rejection controls using the existing API and CSRF contract. Day 7 remains incomplete until D7.2/D7.3 and its browser exit checks pass.
+
+## Ticket log — D7.2
+
+- Status: VERIFIED (ticket); Day 7 remains IN_PROGRESS.
+- Objective: show the exact persisted plan, allow an authorized owner to correct a replay request, and support version/hash-bound approval or rejection with CSRF protection.
+- Files changed: `backend/app/api/routers/runs.py`, `backend/app/api/schemas/runs.py`, `backend/app/services/runs.py`, `backend/tests/test_runs_api.py`, `frontend/app/page.tsx`, `frontend/app/globals.css`, `frontend/components/plan-review.tsx`, `frontend/lib/api.ts`, `frontend/lib/types.ts`.
+- Implemented: `POST /api/v1/runs/{run_id}/replan` accepts only an explicitly selected packaged replay fixture plus consent, and creates the next immutable plan version under the owner's authenticated session. The review panel displays normalized request fields, ordered tool steps and arguments, mode, version, and full plan digest. The owner may replan to another known fixture, which invalidates the prior digest. Only an authorized approver sees approve/reject controls; the UI sends the exact version/hash and CSRF token. After approval commits, the UI calls the existing authorized resume endpoint; if resumption fails, it offers a resume retry without recording another decision. Rejection is terminal and reports that no business rows were written.
+- Commands actually run: from `backend`, `.venv\\Scripts\\python.exe -m ruff check .` passed (access-denied warnings for pre-existing temporary directories); `.venv\\Scripts\\python.exe -m ruff format --check .` passed (71 files; same warnings); `.venv\\Scripts\\python.exe -m mypy app` passed (45 source files); focused `pytest -o addopts= -q -p no:cacheprovider tests/test_runs_api.py tests/test_approvals.py tests/test_run_planning.py` passed (10 tests, one FastAPI telemetry deprecation warning); the permission-approved full suite `.venv\\Scripts\\python.exe -m pytest -o addopts= -q -p no:cacheprovider` passed (70 tests, one FastAPI telemetry deprecation warning). From `frontend`, `npm run lint`, `npm run format:check`, `npm run typecheck`, and permission-approved `npm run build` passed; Next.js generated static `/` and `/_not-found` routes. Repository `git diff --check` is pending final rerun.
+- Integration evidence: the new API test replanned a consented Acme fixture to Northstar in the same demo-owned run. The response advanced the plan version to 2, the preview showed Northstar Labs, and the hash changed. Existing approval integration tests in the focused/full runs verified exact-hash approval, stale digest denial, rejection, CSRF and zero effects before approval; the full suite also exercised the authorized resume/execution path.
+- Decisions / limitations: replay correction is limited to selecting one of the two packaged fixtures; arbitrary replay input remains rejected by design. Public demo sessions can preview and correct, but cannot simulate approval or execute. Only independently authenticated private approvers can decide and resume runs. A public simulated-approval path would require explicit policy changes at the execution coordinator and MCP write boundary, so none was added here. This leaves the public demo end-to-end Day 7 exit gate open. No live model call, deployment, billing change, or new business-table write occurred during verification.
+- Next action: D7.3; implement step timeline, persisted report, partial-failure/recovery views, and browser session-isolation checks. Day 7 remains incomplete; public demo approval simulation is an outstanding walkthrough limitation.
 
 ## Ticket log — D5.1
 

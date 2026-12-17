@@ -23,6 +23,8 @@ from app.api.schemas.reports import AuditEventResponse, EffectCounts, RunReport
 from app.api.schemas.runs import (
     ReplayRunCreateRequest,
     ReplayRunCreateResponse,
+    ReplayRunReplanRequest,
+    ReplayRunReplanResponse,
     RunListItem,
     RunListResponse,
 )
@@ -41,6 +43,7 @@ from app.services.runs import (
     RunUnavailableError,
     SessionUnavailableError,
     create_fixture_replay_run,
+    replan_fixture_run,
     resume_approved_run,
 )
 from app.services.verification import verify_and_report_run
@@ -133,6 +136,53 @@ async def create_replay_run(
 
     return ReplayRunCreateResponse(
         run_id=run.id,
+        status=result["status"],
+        mode="replay",
+        fixture_id=payload.fixture_id,
+        plan_version=result.get("plan_version"),
+        failure_code=result.get("failure_code"),
+    )
+
+
+@router.post("/{run_id}/replan", response_model=ReplayRunReplanResponse)
+async def replan_replay_run(
+    run_id: UUID,
+    payload: ReplayRunReplanRequest,
+    request: Request,
+    auth: CurrentAuth,
+    db: DbSession,
+) -> ReplayRunReplanResponse:
+    """Replace a pending replay plan with one of the explicitly selected fixtures."""
+    require_csrf(request, auth)
+    if auth.role not in {"operator", "demo"} or auth.session.mode != "replay":
+        raise ApiError(403, "replay_session_required", "A replay owner session is required.")
+    if auth.is_demo and not DEMO_RUN_LIMITER.allow(str(auth.session.id)):
+        raise ApiError(429, "demo_run_rate_limited", "Too many replay actions. Try again later.")
+
+    settings = get_settings()
+    if not settings.database_url:
+        raise ApiError(503, "database_unavailable", "Run storage is unavailable.")
+    try:
+        result = await replan_fixture_run(
+            db,
+            session_id=auth.session.id,
+            scope_id=auth.session.scope_id,
+            run_id=run_id,
+            fixture_id=payload.fixture_id,
+            consent_confirmed=payload.consent_confirmed,
+            database_url=settings.database_url,
+        )
+    except ReplayFixtureError as error:
+        raise ApiError(
+            422, "replay_fixture_invalid", "Select one of the available synthetic examples."
+        ) from error
+    except RunUnavailableError as error:
+        raise ApiError(404, "run_unavailable", "The run is unavailable.") from error
+    except RunStateConflictError as error:
+        raise ApiError(409, "run_replan_conflict", str(error)) from error
+
+    return ReplayRunReplanResponse(
+        run_id=run_id,
         status=result["status"],
         mode="replay",
         fixture_id=payload.fixture_id,
