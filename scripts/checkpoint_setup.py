@@ -1,4 +1,4 @@
-"""Initialize LangGraph's PostgreSQL tables for an explicitly selected local/test DB."""
+"""Initialize LangGraph checkpoint tables for an explicitly selected database target."""
 
 import argparse
 import asyncio
@@ -15,7 +15,7 @@ def main() -> None:
     from app.core.config import Settings
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", choices=("local", "test"), required=True)
+    parser.add_argument("--target", choices=("local", "test", "hosted"), required=True)
     args = parser.parse_args()
     settings = Settings(database_target=args.target)
     database_url = settings.migration_url()

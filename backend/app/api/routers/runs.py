@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,21 +19,79 @@ from app.api.schemas.approvals import (
     PlanPreview,
 )
 from app.api.schemas.reports import AuditEventResponse, EffectCounts, RunReport
+from app.api.schemas.runs import ReplayRunCreateRequest, ReplayRunCreateResponse
 from app.core.config import get_settings
 from app.core.errors import ApiError
 from app.db.models import Approval, AuditEvent, Customer, Run, RunPlan, UserSession
 from app.db.session import get_db_session
 from app.llm.base import ProviderResult
-from app.llm.errors import PlannerError, PlannerSemanticError
+from app.llm.errors import PlannerError, PlannerSemanticError, ReplayFixtureError
 from app.schemas.planning import NormalizedRequest, ProposedPlan
 from app.services.execution import ExecutionConflictError, execute_approved_run
 from app.services.policy import validate_plan_semantics
-from app.services.runs import RunStateConflictError, RunUnavailableError, resume_approved_run
+from app.services.runs import (
+    RunStateConflictError,
+    RunUnavailableError,
+    SessionUnavailableError,
+    create_fixture_replay_run,
+    resume_approved_run,
+)
 from app.services.verification import verify_and_report_run
 
 router = APIRouter(prefix="/api/v1/runs", tags=["runs"])
 DbSession = Annotated[AsyncSession, Depends(get_db_session)]
 CurrentAuth = Annotated[AuthContext, Depends(get_auth_context)]
+
+
+@router.post("", response_model=ReplayRunCreateResponse, status_code=status.HTTP_201_CREATED)
+async def create_replay_run(
+    payload: ReplayRunCreateRequest,
+    request: Request,
+    auth: CurrentAuth,
+    db: DbSession,
+) -> ReplayRunCreateResponse:
+    """Create and plan one packaged synthetic fixture for a private replay operator."""
+    require_csrf(request, auth)
+    if auth.role != "operator" or auth.is_demo or auth.user is None:
+        raise ApiError(403, "operator_required", "A private operator session is required.")
+    if auth.session.mode != "replay":
+        raise ApiError(
+            403, "replay_session_required", "This endpoint accepts replay sessions only."
+        )
+
+    settings = get_settings()
+    if not settings.database_url:
+        raise ApiError(503, "database_unavailable", "Run storage is unavailable.")
+
+    try:
+        run, result = await create_fixture_replay_run(
+            db,
+            session_id=auth.session.id,
+            scope_id=auth.session.scope_id,
+            fixture_id=payload.fixture_id,
+            database_url=settings.database_url,
+        )
+    except ReplayFixtureError as error:
+        raise ApiError(
+            503, "replay_fixture_unavailable", "The selected replay fixture is unavailable."
+        ) from error
+    except SessionUnavailableError as error:
+        raise ApiError(
+            401, "authentication_required", "The operator session is unavailable."
+        ) from error
+    except RunUnavailableError as error:
+        raise ApiError(404, "run_unavailable", "The run is unavailable.") from error
+    except RunStateConflictError as error:
+        raise ApiError(409, "run_planning_conflict", str(error)) from error
+
+    return ReplayRunCreateResponse(
+        run_id=run.id,
+        status=result["status"],
+        mode="replay",
+        fixture_id=payload.fixture_id,
+        plan_version=result.get("plan_version"),
+        failure_code=result.get("failure_code"),
+    )
 
 
 @router.get("/{run_id}/report", response_model=RunReport)

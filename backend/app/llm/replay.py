@@ -33,15 +33,13 @@ class RecordedFixture(BaseModel):
 class ReplayPlanner:
     """Return a recorded plan only when the explicit ID and full input match."""
 
+    def request_for_fixture(self, *, fixture_id: str) -> NormalizedRequest:
+        """Return the synthetic intake for a known fixture ID."""
+        return self._load_fixture(fixture_id).request
+
     def plan(self, request: NormalizedRequest, *, fixture_id: str) -> ProviderResult:
-        if fixture_id not in REPLAY_FIXTURE_IDS:
-            raise ReplayFixtureNotFoundError("Choose a supported replay fixture ID")
-        fixture_path = Path(__file__).resolve().parents[1] / "fixtures" / f"{fixture_id}.json"
-        try:
-            fixture = RecordedFixture.model_validate_json(fixture_path.read_text(encoding="utf-8"))
-        except (OSError, ValidationError, ValueError) as error:
-            raise ReplayFixtureError("The recorded replay fixture is invalid") from error
-        if fixture.fixture_id != fixture_id or fixture.request != request:
+        fixture = self._load_fixture(fixture_id)
+        if fixture.request != request:
             raise ReplayFixtureMismatchError(
                 "The selected replay fixture does not match this normalized request"
             )
@@ -53,5 +51,19 @@ class ReplayPlanner:
             latency_ms=0,
             input_tokens=None,
             output_tokens=None,
-            fixture_id=fixture_id,
+            fixture_id=fixture.fixture_id,
         )
+
+    @staticmethod
+    def _load_fixture(fixture_id: str) -> RecordedFixture:
+        """Load and validate only an allowlisted packaged fixture."""
+        if fixture_id not in REPLAY_FIXTURE_IDS:
+            raise ReplayFixtureNotFoundError("Choose a supported replay fixture ID")
+        fixture_path = Path(__file__).resolve().parents[1] / "fixtures" / f"{fixture_id}.json"
+        try:
+            fixture = RecordedFixture.model_validate_json(fixture_path.read_text(encoding="utf-8"))
+        except (OSError, ValidationError, ValueError) as error:
+            raise ReplayFixtureError("The recorded replay fixture is invalid") from error
+        if fixture.fixture_id != fixture_id:
+            raise ReplayFixtureError("The recorded replay fixture ID is invalid")
+        return fixture

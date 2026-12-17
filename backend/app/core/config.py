@@ -82,6 +82,28 @@ class Settings(BaseSettings):
             )
         return self.database_url
 
+    def account_provisioning_url(self) -> str:
+        """Allow private account creation only on an explicit local or hosted target."""
+        if not self.database_url:
+            raise ValueError("DATABASE_URL must be configured before provisioning an account")
+        url = make_url(self.database_url)
+        database_name = (url.database or "").lower()
+        if self.database_target == "local":
+            if url.host not in {"localhost", "127.0.0.1", "::1"}:
+                raise ValueError("Local account provisioning is restricted to loopback hosts")
+            if "test" in database_name or "prod" in database_name:
+                raise ValueError("Refusing account provisioning against a test or production DB")
+            return self.database_url
+        if self.database_target == "hosted":
+            if not (url.host or "").lower().endswith(".neon.tech"):
+                raise ValueError("Hosted account provisioning is restricted to Neon hosts")
+            if url.query.get("sslmode") not in {"require", "verify-ca", "verify-full"}:
+                raise ValueError("Hosted Neon provisioning requires sslmode=require or stronger")
+            if "test" in database_name:
+                raise ValueError("Use DATABASE_TARGET=test for an isolated test database")
+            return self.database_url
+        raise ValueError("Set DATABASE_TARGET=local or hosted before provisioning an account")
+
     def allowed_origins(self) -> set[str]:
         """Return an exact origin allowlist; never reflect arbitrary browser origins."""
         if self.app_env != "production":

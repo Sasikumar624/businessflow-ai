@@ -11,13 +11,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent.checkpoints import (
     checkpoint_config,
     invoke_checkpointed_graph,
+    open_postgres_checkpointer,
     resume_checkpointed_graph,
 )
-from app.agent.graph import canonical_plan_hash
+from app.agent.graph import build_planning_graph, canonical_plan_hash
 from app.agent.state import AgentState
-from app.db.models import Approval, Run, RunPlan, User, UserSession
+from app.db.models import Approval, Customer, Run, RunPlan, User, UserSession
+from app.llm.base import ProviderResult
 from app.llm.errors import PlannerSemanticError
+from app.llm.replay import ReplayPlanner
 from app.schemas.planning import NormalizedRequest, OnboardingInput, ProposedPlan
+from app.services.planning import plan_replay
 from app.services.policy import validate_plan_semantics
 
 
@@ -50,6 +54,62 @@ async def create_queued_run(session: AsyncSession, *, session_id: UUID) -> Run:
     await session.commit()
     await session.refresh(run)
     return run
+
+
+async def create_fixture_replay_run(
+    session: AsyncSession,
+    *,
+    session_id: UUID,
+    scope_id: UUID,
+    fixture_id: str,
+    database_url: str,
+) -> tuple[Run, AgentState]:
+    """Create and plan one known fixture for an active private replay operator."""
+    owner = await _active_owner_session(session, session_id=session_id)
+    if (
+        owner is None
+        or owner.role != "operator"
+        or owner.mode != "replay"
+        or owner.scope_id != scope_id
+    ):
+        raise RunUnavailableError("The run is unavailable")
+
+    replay_planner = ReplayPlanner()
+    fixture_request = replay_planner.request_for_fixture(fixture_id=fixture_id)
+    onboarding_input = OnboardingInput.model_validate(fixture_request.model_dump(mode="json"))
+
+    async def duplicate_lookup(lookup_scope_id: UUID, email: str) -> bool:
+        return (
+            await session.scalar(
+                select(Customer.id).where(
+                    Customer.scope_id == lookup_scope_id,
+                    Customer.contact_email == email,
+                )
+            )
+        ) is not None
+
+    async def planner(normalized: NormalizedRequest) -> ProviderResult:
+        return plan_replay(normalized, fixture_id=fixture_id)
+
+    async with open_postgres_checkpointer(database_url) as checkpointer:
+        # Fail before creating a run if the one-time checkpoint setup was not completed.
+        await checkpointer.aget_tuple(checkpoint_config(UUID(int=0)))
+        graph = build_planning_graph(
+            expected_scope_id=owner.scope_id,
+            expected_mode="replay",
+            duplicate_email_lookup=duplicate_lookup,
+            planner=planner,
+            checkpointer=checkpointer,
+        )
+        run = await create_queued_run(session, session_id=owner.id)
+        result = await plan_or_replan_run(
+            session,
+            session_id=owner.id,
+            run_id=run.id,
+            onboarding_input=onboarding_input,
+            graph=graph,
+        )
+    return run, result
 
 
 async def read_scoped_run(session: AsyncSession, *, session_id: UUID, run_id: UUID) -> Run | None:

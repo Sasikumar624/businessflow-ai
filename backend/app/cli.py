@@ -1,4 +1,4 @@
-"""Local administrative commands for provisioning private operator accounts."""
+"""Provision private operator accounts on an explicitly selected local or hosted database."""
 
 import argparse
 import asyncio
@@ -22,11 +22,9 @@ async def create_user(username: str, role: str, password: str) -> None:
     """Insert a private user with an Argon2 password hash."""
     settings = get_settings()
     try:
-        settings.migration_url()
+        settings.account_provisioning_url()
     except ValueError as error:
-        raise SystemExit(
-            "Refusing to provision a private account outside the local database."
-        ) from error
+        raise SystemExit(str(error)) from error
     if not database.configured:
         raise SystemExit("DATABASE_URL must be configured before provisioning an account.")
     normalized_username = username.strip().lower()

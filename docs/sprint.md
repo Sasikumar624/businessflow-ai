@@ -2,9 +2,9 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 6
-- Next ticket: D6.4 hosted smoke deployment (local container is verified; free Render service and Neon project exist, but the deployed source and database connection are not ready)
+- Next ticket: D6.4 hosted smoke deployment (local prerequisites are implemented but not deployed; hosted accounts/checkpoints and MCP smoke remain; free-plan memory metrics are unavailable)
 - Overall status: IN_PROGRESS
-- Last code commit: `909378d` (Day 6); hosted D6.4 remains incomplete
+- Last code commit: `3e2489b` (startup migrations); hosted D6.4 remains incomplete
 
 | Day | Status | Evidence / blocker |
 |---|---|---|
@@ -13,7 +13,7 @@
 | 3 | VERIFIED | D3.1–D3.3 and Day 3 exit gate verified: persisted planning state restored in a separate Python process; corrections increment plan versions; unauthorized checkpoint reads are denied. |
 | 4 | VERIFIED | D4.1 schema/migration, D4.2 authorized MCP stdio tools, and D4.3 retry/conflict/concurrency/unknown-tool integration cases passed. |
 | 5 | VERIFIED | Reran the real MCP stdio suite with subprocess permission: 7 passed. The complete backend suite then passed 63 tests; approval, isolation, CSRF, cookie, and no-claim coverage passed. |
-| 6 | IN_PROGRESS | D6.1–D6.3 verified. Full backend suite: 66 passed. Local image `/health` returned healthy; sampled memory was 115 MiB. Free Neon and Render resources are in Singapore. After push `909378d`, Render deployed successfully. Render has the expected env keys, but `DATABASE_URL` points to loopback local PostgreSQL and is unreachable from Render. Hosted `/health` is healthy; `/ready` returns 503 with `Database readiness check failed: OperationalError`. No Alembic upgrade output appears in the latest logs. Neon URL, hosted migration, DB/MCP readiness, and host memory checks remain. No paid resource or billing setting was used. |
+| 6 | IN_PROGRESS | D6.1–D6.3 verified; full backend suite: 66 passed. Local image `/health` passed; sampled memory was 115 MiB. Render deploy of `3e2489b` succeeded; hosted migrations/readiness pass. Read-only `/openapi.json` returned HTTP 200 and confirmed the deployed API had no run creation/planning route. Local code now implements a private fixture-only replay run route and guarded hosted Neon account/checkpoint setup; Ruff and mypy pass, but these changes are not deployed and tests were not run in this task. No hosted account/setup or MCP write occurred. Render Metrics requires paid compute for application memory/CPU; no billing change. |
 | 7 | NOT_STARTED | |
 | 8 | NOT_STARTED | |
 | 9 | NOT_STARTED | |
@@ -82,14 +82,17 @@
 
 ## Ticket log — D6.4
 
-- Status: BLOCKED (hosted deployment); local container subtask VERIFIED
+- Status: IN_PROGRESS (hosted DB/readiness VERIFIED; hosted MCP blocked by missing run/planning and hosted account provisioning paths; memory unavailable on free plan); local container subtask VERIFIED
 - Objective: build an early backend image and verify a minimal smoke path within the free-only boundary.
-- Files changed: `Dockerfile`, `.dockerignore`, `backend/app/core/config.py`, `backend/migrations/env.py`
+- Files changed: `Dockerfile`, `.dockerignore`, `backend/app/core/config.py`, `backend/app/cli.py`, `backend/app/llm/replay.py`, `backend/app/api/routers/runs.py`, `backend/app/api/schemas/runs.py`, `backend/app/services/runs.py`, `backend/migrations/env.py`, `scripts/checkpoint_setup.py`
 - Implemented: Python 3.12 backend image defaults to `APP_ENV=production`, runs as a non-root user with one Uvicorn worker, and excludes `.env`, virtual environments, tests, and generated files from its build context. A hosted Alembic target is limited to TLS-protected Neon hosts and acquires a transaction advisory lock before upgrading.
 - Commands actually run: `docker build --tag businessflow-ai:day6 .` passed. The first health request preceded Uvicorn startup and the connection closed; after startup, a retry returned `{"status":"healthy"}`. Docker sampled 115 MiB. The disposable container was removed after the check.
-- Blocker: Render's first build at `d79f42d` failed because that commit had no `Dockerfile`. The Day 6 code was committed as `909378d` and pushed; its automatic Render deploy is live. The Render `DATABASE_URL` currently points to loopback local PostgreSQL, which the cloud service cannot reach. `/ready` returns 503 with `Database readiness check failed: OperationalError`; no Alembic upgrade output appears in the latest runtime logs. Replace it with the Neon direct URL and configure the Docker command to run the guarded migration. Hosted database/MCP readiness and host memory remain unverified. No billing setting changed. Container DB/MCP integration was verified separately against isolated local PostgreSQL.
-- Safety change: `DATABASE_TARGET=hosted` allows migrations only to TLS-protected Neon hosts, and the Alembic upgrade transaction obtains a database advisory lock. Ruff and mypy passed for these two files; no hosted migration was run.
-- Next action: replace `DATABASE_URL` with the Neon direct URL (with `sslmode=require`) and set Render's Docker Command to run `alembic upgrade head` before Uvicorn. `DATABASE_TARGET=hosted` is already configured. Then verify `/ready`, MCP subprocess connectivity, and memory. Day 6 remains IN_PROGRESS; Day 7 has not started.
+- Deployment evidence: Render deploy of commit `3e2489b56956a94b6b62f16f61fdbf59551412ee` succeeded on 2026-12-16. Runtime logs show Alembic upgraded through `0005_execution_audit`, Uvicorn startup completed, and `/health` and `/ready` returned HTTP 200. The user also confirmed both endpoints return 200. Hosted DB migration/readiness is VERIFIED.
+- New local prerequisites: `POST /api/v1/runs` accepts only the two packaged fixture IDs, requires a private operator replay session plus CSRF/origin, checks checkpoint tables, and delegates planning to `create_fixture_replay_run` in `app/services/runs.py`. The exact plan is retrieved through the existing scoped preview route. `app.cli create-user` now accepts only explicit local or TLS Neon targets and still prompts for passwords; `scripts/checkpoint_setup.py --target hosted` supports separately guarded Neon checkpoint setup. No route directly records approval or writes business data.
+- Checks actually run for these changes: Ruff check and Ruff format check passed for seven touched Python files, including the checkpoint setup script; mypy passed (44 source files). Tests were not run. The earlier live `/openapi.json` check was HTTP 200 and reflected the deployed version before these local changes.
+- Review outcome: the route is limited to private replay operators, rejects arbitrary fixture IDs, requires CSRF/origin, and stops before business effects. The exact plan still uses existing version/hash approval and approver resume checks. Invalid fixture files now map to a stable 503 API error. Review and static checks did not exercise the flow against PostgreSQL or MCP.
+- Remaining blockers: local changes are not deployed. No hosted accounts or checkpoint tables were created, and no hosted MCP write was made. Render Metrics states application memory/CPU require paid compute; these remain unmeasured under the $0 budget. No billing setting changed. Container DB/MCP integration was verified separately against isolated local PostgreSQL.
+- Next action: after deployment is explicitly authorized, deploy these local changes and confirm the live OpenAPI includes `POST /api/v1/runs`. Then configure the Neon connection privately in the local environment with `DATABASE_TARGET=hosted`; ensure Render `PUBLIC_ORIGIN` exactly matches `https://businessflow-ai-qmp9.onrender.com`; run `python scripts/checkpoint_setup.py --target hosted`; and create distinct hosted users with `python -m app.cli create-user --username hosted-operator --role operator` and `python -m app.cli create-user --username hosted-approver --role approver`. Both commands prompt for passwords. Use separate browser profiles for the two logins so one session does not revoke the other. Then use the private replay route and exact-plan approval/resume flow. Do not seed approvals or business rows directly in Neon. Keep Day 6 IN_PROGRESS until hosted MCP is verified; free-plan memory evidence remains blocked.
 
 ## Ticket log — D4.1
 
