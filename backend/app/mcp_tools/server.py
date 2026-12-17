@@ -129,6 +129,7 @@ def main() -> None:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     if sys.platform == "win32":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
     logger.info("MCP child process entered main")
     invocation = _load_invocation()
     logger.info(
