@@ -71,6 +71,21 @@ def test_stdio_tools_execute_exact_approved_plan_and_save_draft_only() -> None:
         run_db(_remove_execution_fixture(fixture))
 
 
+def test_stdio_startup_lists_allowlisted_tools_without_business_writes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A real stdio startup completes MCP discovery without invoking write tools."""
+    fixture = run_db(_seed_execution_fixture(approved=True))
+    try:
+        names = run_db(_list_available_tools(fixture))
+        assert set(names) == {"create_customer", "upsert_crm", "draft_welcome_email"}
+        assert run_db(_sandbox_counts(fixture)) == (0, 0, 0)
+        assert "MCP server shutdown issue" not in caplog.text
+        assert "MCP shutdown failed" not in caplog.text
+    finally:
+        run_db(_remove_execution_fixture(fixture))
+
+
 def test_approved_run_executes_in_order_with_durable_attempts_and_claim() -> None:
     """The coordinator claims an approved run and uses real MCP for all plan steps."""
     fixture = run_db(
@@ -619,6 +634,15 @@ async def _call_customer_twice(fixture: ExecutionFixture) -> tuple[bool, int, in
         first = await client.call_tool("create_customer", arguments)
         second = await client.call_tool("create_customer", arguments)
     return (first == second, *await _customer_effect_counts(fixture))
+
+
+async def _list_available_tools(fixture: ExecutionFixture) -> tuple[str, ...]:
+    """Open the private child, complete protocol startup, and list tools only."""
+    database_url = get_settings().database_url
+    if database_url is None:
+        raise AssertionError("The isolated test database URL is not configured")
+    async with McpToolClient(database_url=database_url, invocation=fixture.invocation) as client:
+        return await client.list_tools()
 
 
 async def _call_customer_concurrently(fixture: ExecutionFixture) -> tuple[bool, int, int, int]:

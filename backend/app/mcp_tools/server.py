@@ -129,7 +129,15 @@ def main() -> None:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     if sys.platform == "win32":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    server = build_server(_load_invocation())
+    logger.info("MCP child process entered main")
+    invocation = _load_invocation()
+    logger.info(
+        "MCP invocation validated run_id=%s plan_version=%d",
+        invocation.run_id,
+        invocation.plan_version,
+    )
+    server = build_server(invocation)
+    logger.info("MCP stdio server starting run_id=%s", invocation.run_id)
     server.run(transport="stdio")
 
 

@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 6
-- Next ticket: D6.4 hosted smoke deployment (new run route is deployed; hosted accounts/checkpoints and MCP smoke remain; free-plan memory metrics are unavailable)
+- Next ticket: D6.4 hosted smoke deployment (MCP diagnostics and Linux-image startup pass locally; hosted startup still needs verification; free-plan memory metrics are unavailable)
 - Overall status: IN_PROGRESS
 - Last code commit: `af31f21` (guarded hosted replay entry path); hosted D6.4 remains incomplete
 
@@ -82,7 +82,7 @@
 
 ## Ticket log — D6.4
 
-- Status: IN_PROGRESS (hosted DB/readiness and replay route VERIFIED; hosted accounts/checkpoint setup and MCP execution remain; memory unavailable on free plan); local container subtask VERIFIED
+- Status: IN_PROGRESS (hosted DB/readiness, replay planning and approval VERIFIED; hosted MCP startup fails; local Windows and Linux-image MCP startup checks pass; hosted memory measurement remains unavailable)
 - Objective: build an early backend image and verify a minimal smoke path within the free-only boundary.
 - Files changed: `Dockerfile`, `.dockerignore`, `backend/app/core/config.py`, `backend/app/cli.py`, `backend/app/llm/replay.py`, `backend/app/api/routers/runs.py`, `backend/app/api/schemas/runs.py`, `backend/app/services/runs.py`, `backend/migrations/env.py`, `scripts/checkpoint_setup.py`
 - Implemented: Python 3.12 backend image defaults to `APP_ENV=production`, runs as a non-root user with one Uvicorn worker, and excludes `.env`, virtual environments, tests, and generated files from its build context. A hosted Alembic target is limited to TLS-protected Neon hosts and acquires a transaction advisory lock before upgrading.
@@ -91,8 +91,14 @@
 - New local prerequisites: `POST /api/v1/runs` accepts only the two packaged fixture IDs, requires a private operator replay session plus CSRF/origin, checks checkpoint tables, and delegates planning to `create_fixture_replay_run` in `app/services/runs.py`. The exact plan is retrieved through the existing scoped preview route. `app.cli create-user` now accepts only explicit local or TLS Neon targets and still prompts for passwords; `scripts/checkpoint_setup.py --target hosted` supports separately guarded Neon checkpoint setup. No route directly records approval or writes business data.
 - Checks actually run for these changes: Ruff check and Ruff format check passed for seven touched Python files, including the checkpoint setup script; mypy passed (44 source files). Tests were not run. Commit `af31f21` was pushed; subsequent read-only live checks returned HTTP 200 for `/openapi.json`, which contains `POST /api/v1/runs`, and for `/health` and `/ready`.
 - Review outcome: the route is limited to private replay operators, rejects arbitrary fixture IDs, requires CSRF/origin, and stops before business effects. The exact plan still uses existing version/hash approval and approver resume checks. Invalid fixture files now map to a stable 503 API error. Review and static checks did not exercise the flow against PostgreSQL or MCP.
-- Remaining blockers: the route is deployed, but no hosted accounts or checkpoint tables were created and no hosted MCP write was made. Render Metrics states application memory/CPU require paid compute; these remain unmeasured under the $0 budget. No billing setting changed. Container DB/MCP integration was verified separately against isolated local PostgreSQL.
-- Next action: configure the Neon connection privately in the local environment with `DATABASE_TARGET=hosted`; ensure Render `PUBLIC_ORIGIN` exactly matches `https://businessflow-ai-qmp9.onrender.com`; run `python scripts/checkpoint_setup.py --target hosted`; and create distinct hosted users with `python -m app.cli create-user --username hosted-operator --role operator` and `python -m app.cli create-user --username hosted-approver --role approver`. Both commands prompt for passwords. Use separate browser profiles for the two logins so one session does not revoke the other. Then use the private replay route and exact-plan approval/resume flow. Do not seed approvals or business rows directly in Neon. Keep Day 6 IN_PROGRESS until hosted MCP is verified; free-plan memory evidence remains blocked.
+- Remaining blockers: hosted MCP startup fails before any tool call; the underlying cause is not yet identified. Render Free does not expose app memory/CPU metrics. No business write succeeded in the reported run, and no billing setting changed. The production Linux image's MCP stdio startup and allowlist discovery now pass locally, but this does not prove Render startup or database access.
+- Next action: deploy the reviewed diagnostics after explicit deployment authorization, then inspect hosted phase and child stderr logs to identify any Render-specific startup failure. Do not resume the failed run. Keep D6.4 open until hosted MCP and a fresh human-approved synthetic run pass; retain the $0 constraint and document unavailable free-plan memory metrics.
+
+### D6.4 status update (2026-12-17)
+
+The prior hosted-setup action is superseded: the user has since created, previewed and approved a synthetic hosted run. Resume failed three times. Render logged nine MCP startup `TimeoutError`s, and Neon confirmed nine timed-out `create_customer` attempts across cycles 1–3. The report showed zero receipts/effects. Local Windows MCP integration exposed and fixed a lifecycle defect: the MCP SDK context was entered in one task and closed in another, producing a shutdown `RuntimeError`. The client now keeps context entry, lifetime and close in one owner task. Startup-only and full MCP integration tests pass; Ruff, formatting and mypy pass. The production Linux image built and locally listed the exact three allowlisted MCP tools using a dummy database URL, without invoking tools. This verifies process and protocol startup in the image, not connectivity from Render or Neon. The hosted timeout's underlying cause remains unverified; do not mark D6.4 complete or resume the run.
+
+Next: after deployment is separately authorized, inspect hosted phase and child stderr logs to identify any Render-specific startup failure. Do not resume the failed run. Free-plan Render memory metrics remain unavailable without paid compute; keep the cost constraint and record this limitation.
 
 ## Ticket log — D4.1
 

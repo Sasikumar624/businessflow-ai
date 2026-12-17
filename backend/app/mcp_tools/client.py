@@ -51,6 +51,8 @@ class McpToolClient:
     def __init__(self, *, database_url: str, invocation: ToolInvocation) -> None:
         if not database_url:
             raise ValueError("A configured sandbox database is required")
+        self._run_id = invocation.run_id
+        self._plan_version = invocation.plan_version
         context_json = invocation.model_dump_json()
         parameters = StdioServerParameters(
             command=sys.executable,
@@ -70,14 +72,25 @@ class McpToolClient:
         self._ready = threading.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._client: Client | None = None
+        self._client_task: asyncio.Task[None] | None = None
+        self._stop_event: asyncio.Event | None = None
         self._startup_failed = False
+        self._startup_phase = "worker_start"
         self._entered = False
 
     async def __aenter__(self) -> "McpToolClient":
         """Start the server process and open the official MCP client session."""
         await asyncio.to_thread(self._thread.start)
         ready = await asyncio.to_thread(self._ready.wait, 20)
-        if not ready or self._startup_failed:
+        if not ready:
+            logger.warning(
+                "MCP startup timed out run_id=%s plan_version=%d phase=worker_ready",
+                self._run_id,
+                self._plan_version,
+            )
+            await self._stop_thread()
+            raise McpTransportError("The private MCP server could not start")
+        if self._startup_failed:
             await self._stop_thread()
             raise McpTransportError("The private MCP server could not start")
         self._entered = True
@@ -137,45 +150,72 @@ class McpToolClient:
         loop = asyncio.ProactorEventLoop() if sys.platform == "win32" else asyncio.new_event_loop()
         self._loop = loop
         asyncio.set_event_loop(loop)
-        try:
-            loop.run_until_complete(self._open_client())
-        except Exception as error:
-            self._startup_failed = True
-            logger.warning("MCP server startup failed: %s", type(error).__name__)
-            self._ready.set()
-            loop.run_until_complete(self._close_client())
-            loop.close()
-            return
-        self._ready.set()
+        self._stop_event = asyncio.Event()
+        self._client_task = loop.create_task(self._client_lifecycle())
         loop.run_forever()
-        loop.run_until_complete(self._close_client())
+        if not self._client_task.done():
+            loop.run_until_complete(self._stop_client_task())
         loop.run_until_complete(loop.shutdown_asyncgens())
         loop.close()
 
-    async def _open_client(self) -> None:
-        """Enter the SDK client and validate the private server's exact tool allowlist."""
-        self._client = Client(self._parameters)
-        async with asyncio.timeout(15):
-            await self._client.__aenter__()
-            listing = await self._client.list_tools()
-        names = tuple(tool.name for tool in listing.tools)
-        if frozenset(names) != ALLOWED_TOOLS or len(names) != len(ALLOWED_TOOLS):
-            raise McpTransportError("The MCP server exposed an unexpected tool set")
-
-    async def _close_client(self) -> None:
-        """Close the SDK session if it was successfully entered."""
-        if self._client is not None:
-            try:
-                await self._client.__aexit__(None, None, None)
-            except Exception as error:
-                logger.warning("MCP server shutdown issue: %s", type(error).__name__)
+    async def _client_lifecycle(self) -> None:
+        """Own MCP context entry, request lifetime, and exit in one asyncio task."""
+        client = Client(self._parameters)
+        entered = False
+        try:
+            self._startup_phase = "transport_open_and_protocol_handshake"
+            async with asyncio.timeout(15):
+                await client.__aenter__()
+            entered = True
+            self._client = client
+            self._startup_phase = "list_tools"
+            async with asyncio.timeout(15):
+                listing = await client.list_tools()
+            self._startup_phase = "validate_tool_allowlist"
+            names = tuple(tool.name for tool in listing.tools)
+            if frozenset(names) != ALLOWED_TOOLS or len(names) != len(ALLOWED_TOOLS):
+                raise McpTransportError("The MCP server exposed an unexpected tool set")
+            self._startup_phase = "connected"
+            self._ready.set()
+            if self._stop_event is not None:
+                await self._stop_event.wait()
+        except Exception as error:
+            failure_stage = "startup" if not self._ready.is_set() else "connected"
+            self._startup_failed = failure_stage == "startup"
+            logger.warning(
+                "MCP worker failed stage=%s run_id=%s plan_version=%d phase=%s error_type=%s",
+                failure_stage,
+                self._run_id,
+                self._plan_version,
+                self._startup_phase,
+                type(error).__name__,
+            )
+        finally:
+            if entered:
+                try:
+                    await client.__aexit__(None, None, None)
+                except Exception as error:
+                    logger.warning(
+                        "MCP shutdown failed run_id=%s plan_version=%d error_type=%s",
+                        self._run_id,
+                        self._plan_version,
+                        type(error).__name__,
+                    )
             self._client = None
+            self._ready.set()
+
+    async def _stop_client_task(self) -> None:
+        """Request shutdown and await context cleanup on its owning task."""
+        if self._stop_event is not None:
+            self._stop_event.set()
+        if self._client_task is not None:
+            await self._client_task
 
     async def _stop_thread(self) -> None:
         """Ask the worker loop to close its client and wait for process cleanup."""
         loop = self._loop
         if loop is not None and loop.is_running():
-            close_future = asyncio.run_coroutine_threadsafe(self._close_client(), loop)
+            close_future = asyncio.run_coroutine_threadsafe(self._stop_client_task(), loop)
             await asyncio.wrap_future(close_future)
             loop.call_soon_threadsafe(loop.stop)
         await asyncio.to_thread(self._thread.join, 10)
