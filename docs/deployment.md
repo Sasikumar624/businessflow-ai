@@ -42,7 +42,7 @@ docker build --tag businessflow-ai:day9 .
 
 Review a regenerated lock and rerun tests before accepting changes. This is a Linux
 runtime lock, including Linux-only packages; do not install it on Windows. Windows
-and development lock/CI finalization remain D9.2. The temporary verification layer
+and development lock/CI finalization are documented in [ci.md](ci.md). The temporary verification layer
 installed Pytest 9.2.0 under runtime constraints; it is not the production image.
 Sources checked: [pip-tools](https://pip-tools.pypa.io/en/stable/) and
 [Next.js static export](https://nextjs.org/docs/app/guides/static-exports).
@@ -101,5 +101,5 @@ exposed Windows separator handling; the first HTTP smoke found the static path
 resolved one directory too high. The final smoke script also needed explicit byte
 validation for typing and formatting. Failed attempts were not counted as passes.
 
-D9.2 owns final CI/development locks. D9.3 owns authorized hosting configuration,
+D9.2 CI/development locks are locally verified in [ci.md](ci.md). D9.3 owns authorized hosting configuration,
 and D9.4 owns remote/browser, cold-start and load checks. No billing was enabled.

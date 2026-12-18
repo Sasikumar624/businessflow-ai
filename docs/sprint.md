@@ -2,9 +2,9 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 9
-- Next ticket: D9.2 finalize CI and development dependency locks
+- Next ticket: D9.3 authorized hosting configuration (not started)
 - Overall status: IN_PROGRESS
-- Last code commit: `c48ca58` (D8.4 safe structured workflow telemetry)
+- Last code commit: `7d7f26c` (D9.1 locked multi-stage packaging)
 
 ### Day 7 employee access walkthrough — 2026-12-18
 
@@ -32,7 +32,7 @@
 | 6 | VERIFIED | D6.1–D6.3 verified; full backend suite: 66 passed. D6.4 hosted run `0c5ad83c-1f0a-4705-94f3-c744ce08ee9c` completed on deployed commit `07a9a7b`: report verified 1 customer, 1 CRM record, 1 draft, 0 emails sent, 3 receipts, and 3 attempts. Render Free memory/CPU metrics remain unavailable; no billing change. Production image MCP startup/tool discovery peaked at 275.3 MiB under 512 MiB at 0.1 CPU; Render dashboard metrics unavailable on Free, no billing change. |
 | 7 | VERIFIED | Latest exit review on 2026-12-18 records the backend and frontend gates, private browser approval/rejection/correction, and synthetic live planning. Earlier open-gate notes below are historical. |
 | 8 | VERIFIED | D8.1-D8.4 verified: measured live/replay comparison, final 102-test regression pass and local JSON run/step telemetry. Historical test quota loss and small-sample limits remain documented. |
-| 9 | IN_PROGRESS | D9.1 verified: final multi-stage image, locked Linux runtime, same-origin static serving, read-only HTTP smoke and 104 Linux regression tests. D9.2-D9.4 remain open. |
+| 9 | IN_PROGRESS | D9.1-D9.2 locally verified: packaged image, platform locks, CI gates; clean Windows and Linux suites each passed 104 tests. Remote CI unobserved; D9.3-D9.4 remain open. |
 | 10 | NOT_STARTED | |
 
 ## Ticket log
@@ -386,3 +386,17 @@ The MCP lifecycle fix and timeout-budget adjustment are committed in `08f8a0d` a
 - Actual local quality from backend: `.venv/Scripts/python.exe -m ruff check app migrations tests run_api.py ../scripts/container_smoke.py` passed; corresponding format check passed (83 files); `.venv/Scripts/python.exe -m mypy --platform linux app run_api.py ../scripts/container_smoke.py` passed (52 files). Focused Windows `pytest -o addopts= -q -p no:cacheprovider tests/test_static.py --tb=short` passed 2 tests. Frontend export passed in Linux image build; unchanged frontend source retains Day 8 lint/type/format evidence.
 - Initial failures: static/API test failed until Windows path separators were normalized; first container HTTP smoke found export resolved one directory too high, fixed and rebuilt; smoke-script format and Any-return typing errors fixed before final checks. Build-stage root-pip and UID-range warnings were observed; runtime UID check confirms non-root. No failed command counted as passed.
 - Boundaries: no deployment, push, new inference, billing, hosted DB mutation, CI change or D9.1 commit. Day 9 stays incomplete until remaining tickets pass. Suggested commit: `build: package dashboard and API in a locked multi-stage image`. Next: D9.2 only.
+
+## Ticket log - D9.2 (2026-12-18)
+
+- Status: VERIFIED (implementation and local CI-equivalent gates); remote GitHub execution unobserved. Day 9/overall release remain IN_PROGRESS.
+- D9.1 committed at owner request as `7d7f26c` (`build: package dashboard and API in a locked multi-stage image`); staged whitespace check passed. No push.
+- Files: `.github/workflows/ci.yml`, `backend/pyproject.toml`, `backend/requirements-dev-linux.lock.txt`, `backend/requirements-windows.lock.txt`, `backend/requirements-dev-windows.lock.txt`, `scripts/lock_dependencies.py`, `docs/ci.md`, deployment/daily/decisions/sprint records. Existing Linux runtime lock did not change.
+- Resolver: pip-tools 7.7.0 generates native Python 3.12 runtime/dev pairs from pyproject; dev locks constrain runtime versions, Windows shares tested Linux constraints. Script normalizes LF and `--check` fails on differences. Pinned setuptools 84.2.1 supports `pip install --no-deps --no-build-isolation -e .`; no environment freeze or global Python upgrade.
+- Workflow: locked Linux PostgreSQL migration/full regression/lint/format/type job; Windows install/lock/type/import job; clean frontend install and four separate checks; image build/consistency/non-root/static/replay assertions. Read-only contents, bounded timeouts and cancellation of superseded runs. Global replay/live-off/empty Groq key, no live secrets or push/deploy step. Action versions checked at official releases; PostgreSQL and actionlint use observed digests.
+- Actual Windows verification: created `.tmp/d92-windows`, installed `requirements-dev-windows.lock.txt`, installed project editable with no dependency resolution/build isolation, `pip check` passed; `scripts/lock_dependencies.py --check` exited 0 unchanged. Native mypy passed 51 source files. Full `.tmp/d92-windows/Scripts/python.exe -m pytest -o addopts= -q -p no:cacheprovider --tb=short` from backend passed 104 tests in 65.46 seconds, replay/live-off/no-key env, existing guarded isolated test database. One telemetry warning remains. Isolated no-database replay import passed after disabling dotenv only in that smoke subprocess.
+- Actual Linux verification: built a clean task image from `requirements-dev-linux.lock.txt`, copied source/test/fixtures/scripts/metadata from a read-only host mount, installed editable with no re-resolution, `pip check` and unchanged-lock checks passed; Alembic migrated disposable PostgreSQL through `0005_execution_audit`. Ruff lint/format passed (85 files), Linux-target mypy over app/launcher/scripts passed (54 files). Full pytest passed 104 tests in 51.26 seconds with the existing telemetry warning. Verification script used `set -eu` to stop immediately on failures.
+- Actual frontend/container gates: clean Node 24 Linux `npm ci`, `npm run lint`, `typecheck`, `format:check`, `build` passed; exported static routes. npm peer-range warnings for existing ESLint/plugin versions remain assessed, with zero audit vulnerabilities reported at that run. `docker build --tag businessflow-ai:ci .` passed; runtime `pip check` and non-root/dashboard/replay/no-key/no-project-env assertions passed. Final actionlint 1.7.12 validation exited 0; YAML parser confirmed four jobs and explicit replay defaults. No GitHub CI success is claimed.
+- Initial failures: sandbox ensurepip/no-pip failure repaired by permission-approved venv setup; Linux CI-equivalent formatting caught the new script's root-vs-backend format mismatch, fixed then full rerun passed; local extra import check read ignored developer dotenv, corrected by isolating that subprocess without touching the file. Setuptools editable and root-in-disposable-build warnings were observed. No failure was recorded as a pass.
+- Retention/cleanup: read-only Windows test DB check retained eight evaluation usage records (6 success/2 failure); final Linux disposable customers/CRM/outbox counts were 0/0/0. Removed only the task database container/volume/network; task-local virtualenvs and verification image/cache remain ignored. No new live inference, hosted data change, deployment, push, billing change or D9.2 commit.
+- Evidence: `docs/ci.md`; Day 9 stays incomplete. Next: D9.3 only after authorization. Suggested commit: `ci: enforce platform locks and replay quality gates`.

@@ -2,7 +2,7 @@
 
 Status: IN_PROGRESS
 Date: 2026-12-18
-Tickets completed: D9.1
+Tickets completed: D9.1, D9.2 (local verification; remote CI unobserved)
 
 ## What we did and why
 
@@ -57,5 +57,31 @@ Windows/development locks and CI remain D9.2; remote verification remains later.
 
 ## Exit gate and next action
 
-D9.1 verified; Day 9 remains incomplete. Next is D9.2. Suggested commit:
-`build: package dashboard and API in a locked multi-stage image`.
+D9.1-D9.2 locally verified; Day 9 remains incomplete. Next is D9.3, with no
+hosting changes started. Suggested commit: `ci: enforce platform locks and replay quality gates`.
+
+## D9.2 — Reproducible dependencies and CI
+
+Committed D9.1 as `7d7f26c` at the owner's request. Added Linux development and
+Windows runtime/development locks, pinned setuptools/pip-tools in declared build/dev
+intent, and added `scripts/lock_dependencies.py` for regeneration and drift checking.
+The Linux runtime lock remained unchanged.
+
+The four-job workflow now covers locked Linux PostgreSQL tests and lint/format/types,
+Windows clean installation/types/import, clean frontend checks and image building
+with safe runtime assertions. Replay/live-off/no-key defaults, read-only permission,
+timeouts and superseded-run cancellation are explicit. Actionlint validation and
+PostgreSQL use verified image digests. No remote run was dispatched or observed.
+
+Clean Windows and Linux installs passed, including dependency consistency, editable
+installation and unchanged-lock checks. Full suites passed 104 tests on Windows
+(65.46 seconds) and 104 on Linux (51.26 seconds). Linux Ruff/format passed (85 files),
+mypy passed (54 files); Windows application mypy passed (51 files). Clean Linux
+frontend lint/types/format/export and container build/runtime checks passed.
+
+The initial Windows ensurepip restriction, Linux script formatting failure and local
+dotenv import isolation issue were fixed and rerun, without weakening checks.
+Existing telemetry/editable/ESLint peer warnings are assessed in [ci.md](../ci.md).
+No live inference occurred, and eight earlier evaluation usage rows remain. Removed
+the disposable Linux database volume/container/network after zero business-row counts.
+No secrets, deployment, push, billing change or D9.2 commit occurred.
