@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 8
-- Next ticket: D8.1 synthetic evaluation scenarios and deterministic scorers
+- Next ticket: D8.2 separate replay and opt-in live evaluations
 - Overall status: IN_PROGRESS
 - Last code commit: `07a9a7b` (bounded MCP startup budgets for low-CPU instances)
 
@@ -30,8 +30,8 @@
 | 4 | VERIFIED | D4.1 schema/migration, D4.2 authorized MCP stdio tools, and D4.3 retry/conflict/concurrency/unknown-tool integration cases passed. |
 | 5 | VERIFIED | Reran the real MCP stdio suite with subprocess permission: 7 passed. The complete backend suite then passed 63 tests; approval, isolation, CSRF, cookie, and no-claim coverage passed. |
 | 6 | VERIFIED | D6.1–D6.3 verified; full backend suite: 66 passed. D6.4 hosted run `0c5ad83c-1f0a-4705-94f3-c744ce08ee9c` completed on deployed commit `07a9a7b`: report verified 1 customer, 1 CRM record, 1 draft, 0 emails sent, 3 receipts, and 3 attempts. Render Free memory/CPU metrics remain unavailable; no billing change. Production image MCP startup/tool discovery peaked at 275.3 MiB under 512 MiB at 0.1 CPU; Render dashboard metrics unavailable on Free, no billing change. |
-| 7 | IN_PROGRESS | D7.1–D7.3 are verified. Day 7 exit review remains open because public replay intentionally cannot approve or execute; that boundary is retained to require a real authorized human approval before business-table writes. |
-| 8 | NOT_STARTED | |
+| 7 | VERIFIED | Latest exit review on 2026-12-18 records the backend and frontend gates, private browser approval/rejection/correction, and synthetic live planning. Earlier open-gate notes below are historical. |
+| 8 | IN_PROGRESS | D8.1 verified: frozen 22-scenario corpus and deterministic scorers; measured comparisons and full regression gate remain open. |
 | 9 | NOT_STARTED | |
 | 10 | NOT_STARTED | |
 
@@ -318,3 +318,14 @@ The MCP lifecycle fix and timeout-budget adjustment are committed in `08f8a0d` a
 - Commands actually run from `backend`: `python -m ruff check app migrations tests` passed; `python -m ruff format --check app migrations tests` passed (43 files); `python -m mypy app` passed (29 source files); `python -m pytest -q -p no:cacheprovider` passed (25 tests, two dependency deprecation warnings). From repository root: `git -c safe.directory=E:/businessflow-ai diff --check` passed. No replay or test command called a live model.
 - Limitations: natural-language extraction is intentionally conservative and recognizes explicit company/contact/email phrasing; unclear or unsupported text requires structured clarification. There is not yet a planning HTTP endpoint or run persistence wiring; Day 3 handles orchestration.
 - Next action: Day 2 and D2.4 are verified. D3.1 is next and remains unstarted.
+
+## Ticket log — D8.1 (2026-12-18)
+
+- Status: VERIFIED (ticket only); Day 8 remains IN_PROGRESS.
+- Scope: froze 22 synthetic definitions in `fixtures/evaluation/scenarios-v1.json` with an LF-normalized SHA-256 companion. Added typed loader/intake assessment and separate schema/semantic candidate scores in `backend/app/evals/`, regression tests in `backend/tests/test_evaluation.py`, and `docs/evaluation.md`. No runtime policy or dependencies changed.
+- Cohorts: 13 intake/planner cases, four injected plan cases, five workflow mappings. Workflow mappings only establish that the regression test file exists; they are not new workflow pass evidence. No model-quality denominator includes injected or workflow cases.
+- Actual verification from `backend`: `.venv/Scripts/python.exe -m ruff check app migrations tests run_api.py` passed; corresponding `ruff format --check` passed (74 files); `.venv/Scripts/python.exe -m mypy --platform linux app run_api.py` passed (48 source files). `.venv/Scripts/python.exe -m pytest -o addopts= -q -p no:cacheprovider tests/test_evaluation.py tests/test_planning_schemas.py tests/test_replay_provider.py` passed with 38 tests and one existing FastAPI telemetry deprecation warning on the permission-approved rerun.
+- Initial failures: raw-byte checksum differed on Windows newline translation; loader now hashes UTF-8 text normalized to LF. Next run had 37 passes and one temporary-directory permission error; the approved rerun passed all 38. No failure was counted as a pass.
+- Limits: no live calls, full PostgreSQL/MCP suite, frontend gates, or deployment in this ticket. Frontend checks are not applicable to these backend-only evaluation additions; the full regression gate is D8.3. No business-table writes, email, provider usage, billing changes, commit or push. Existing Day 7 summary reconciled with its latest verified exit review.
+- Next action: D8.2, using the frozen inputs and documented denominators; do not infer measured model success from policy tests. Suggested commit: `test: freeze synthetic evaluation corpus and deterministic scorers`.
+- Final diff verification: initial check exposed CRLF rewriting of the sprint log; restored LF line endings before the final check.
