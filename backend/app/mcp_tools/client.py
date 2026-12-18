@@ -13,6 +13,7 @@ from mcp import Client, StdioServerParameters
 from mcp.types import TextContent
 from pydantic import ValidationError
 
+from app.core.logging import emit_event
 from app.mcp_tools.contracts import ToolInvocation, ToolReceiptResult
 
 logger = logging.getLogger(__name__)
@@ -184,6 +185,14 @@ class McpToolClient:
                 await self._stop_event.wait()
         except Exception as error:
             failure_stage = "startup" if not self._ready.is_set() else "connected"
+            emit_event(
+                "mcp_transport_failed",
+                run_id=self._run_id,
+                plan_version=self._plan_version,
+                phase=self._startup_phase,
+                status=failure_stage,
+                error_type=type(error).__name__,
+            )
             self._startup_failed = failure_stage == "startup"
             logger.warning(
                 "MCP worker failed stage=%s run_id=%s plan_version=%d phase=%s error_type=%s",

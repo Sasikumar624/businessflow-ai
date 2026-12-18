@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.graph import canonical_plan_hash
 from app.core.config import get_settings
+from app.core.logging import emit_event
 from app.db.models import (
     Approval,
     AuditEvent,
@@ -89,6 +90,7 @@ async def execute_approved_run(
         recovery=recovery,
     )
     receipts: list[ToolReceiptResult] = []
+    emit_event("execution_claimed", run_id=run_id, plan_version=plan_version, cycle=cycle)
     settings = get_settings()
     if settings.database_url is None:
         await _fail_run(session, invocation, "execution_database_unavailable")
@@ -104,6 +106,7 @@ async def execute_approved_run(
                 status="FAILED", receipts=receipts, failure_code="idempotency_conflict"
             )
         if isinstance(prior, ToolReceiptResult):
+            emit_event("receipt_reused", run_id=run_id, step_id=step.step_id)
             receipts.append(prior)
             continue
         result = await _execute_step(
@@ -336,6 +339,7 @@ async def _claim_execution(
         )
     )
     await session.commit()
+
     return (
         ToolInvocation(
             run_id=run_id,
@@ -374,6 +378,13 @@ async def _execute_step(
         )
         session.add(attempt)
         await session.commit()
+        emit_event(
+            "step_started",
+            run_id=invocation.run_id,
+            step_id=step_id,
+            cycle=cycle,
+            attempt_number=attempt_number,
+        )
         try:
             async with client_factory(database_url=database_url, invocation=invocation) as client:
                 result = await client.call_tool(tool, arguments)
@@ -400,6 +411,14 @@ async def _execute_step(
             continue
         # MCP commits the business row, receipt and this attempt's success atomically.
         await _complete_attempt_if_started(session, attempt)
+        emit_event(
+            "step_finished",
+            run_id=invocation.run_id,
+            step_id=step_id,
+            status="SUCCEEDED",
+            cycle=cycle,
+            attempt_number=attempt_number,
+        )
         return result
     return "tool_timeout"
 
@@ -460,6 +479,15 @@ async def _finish_attempt(
     current.error_code = error_code[:64]
     current.finished_at = datetime.now(UTC)
     await session.commit()
+    emit_event(
+        "step_finished",
+        run_id=attempt.run_id,
+        step_id=attempt.step_id,
+        status=outcome,
+        error_code=error_code,
+        attempt_number=attempt.attempt_number,
+        cycle=attempt.cycle,
+    )
 
 
 async def _complete_attempt_if_started(session: AsyncSession, attempt: StepAttempt) -> None:
@@ -491,6 +519,7 @@ async def _fail_run(session: AsyncSession, invocation: ToolInvocation, code: str
         run.status = "FAILED"
         run.failure_stage = "execute"
         run.failure_code = code[:64]
+        emit_event("execution_failed", run_id=invocation.run_id, error_code=code)
         claim.lease_expires_at = datetime.now(UTC)
         session.add(
             AuditEvent(

@@ -2,7 +2,11 @@
 
 import asyncio
 import hashlib
+import json
+import logging
+import os
 import secrets
+import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -65,8 +69,31 @@ def test_stdio_tools_execute_exact_approved_plan_and_save_draft_only() -> None:
     """The real stdio protocol commits three scoped effects and matching receipts."""
     fixture = run_db(_seed_execution_fixture(approved=True))
     try:
-        result = run_db(_call_three_tools(fixture))
-        assert result == ("create_customer", "upsert_crm", "draft_welcome_email", 1, 1, 1, 3)
+        payload: dict[str, object] = {
+            key: str(value) for key, value in vars(fixture).items() if key != "invocation"
+        }
+        payload["invocation"] = fixture.invocation.model_dump(mode="json")
+        captured = subprocess.run(
+            [sys.executable, "-m", "tests.mcp_logging_worker"],
+            input=json.dumps(payload),
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+            env={
+                **os.environ,
+                "DATABASE_URL": "postgresql+psycopg://unused:unused@localhost/eval_guard",
+            },
+        )
+        assert captured.returncode == 0, captured.stderr
+        result = json.loads(captured.stdout)
+        assert result == ["create_customer", "upsert_crm", "draft_welcome_email", 1, 1, 1, 3]
+        events = [json.loads(line) for line in captured.stderr.splitlines() if line.startswith("{")]
+        committed = [event for event in events if event.get("event") == "mcp_step_committed"]
+        assert {event["step_id"] for event in committed} == set(REQUESTED_ACTIONS)
+        assert all(event["run_id"] == str(fixture.run_id) for event in committed)
+        assert CONTACT_EMAIL not in captured.stderr and EMAIL_BODY not in captured.stderr
+        assert fixture.invocation.claim_token not in captured.stderr
     finally:
         run_db(_remove_execution_fixture(fixture))
 
@@ -76,6 +103,8 @@ def test_stdio_startup_lists_allowlisted_tools_without_business_writes(
 ) -> None:
     """A real stdio startup completes MCP discovery without invoking write tools."""
     fixture = run_db(_seed_execution_fixture(approved=True))
+    application_logger = logging.getLogger("app")
+    application_logger.addHandler(caplog.handler)
     try:
         names = run_db(_list_available_tools(fixture))
         assert set(names) == {"create_customer", "upsert_crm", "draft_welcome_email"}
@@ -83,6 +112,7 @@ def test_stdio_startup_lists_allowlisted_tools_without_business_writes(
         assert "MCP server shutdown issue" not in caplog.text
         assert "MCP shutdown failed" not in caplog.text
     finally:
+        application_logger.removeHandler(caplog.handler)
         run_db(_remove_execution_fixture(fixture))
 
 

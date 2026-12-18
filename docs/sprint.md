@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 8
-- Next ticket: D8.4 structured logging and trace correlation
+- Next ticket: D9.1 finalize multi-stage packaging (not started)
 - Overall status: IN_PROGRESS
 - Last code commit: `07a9a7b` (bounded MCP startup budgets for low-CPU instances)
 
@@ -31,7 +31,7 @@
 | 5 | VERIFIED | Reran the real MCP stdio suite with subprocess permission: 7 passed. The complete backend suite then passed 63 tests; approval, isolation, CSRF, cookie, and no-claim coverage passed. |
 | 6 | VERIFIED | D6.1–D6.3 verified; full backend suite: 66 passed. D6.4 hosted run `0c5ad83c-1f0a-4705-94f3-c744ce08ee9c` completed on deployed commit `07a9a7b`: report verified 1 customer, 1 CRM record, 1 draft, 0 emails sent, 3 receipts, and 3 attempts. Render Free memory/CPU metrics remain unavailable; no billing change. Production image MCP startup/tool discovery peaked at 275.3 MiB under 512 MiB at 0.1 CPU; Render dashboard metrics unavailable on Free, no billing change. |
 | 7 | VERIFIED | Latest exit review on 2026-12-18 records the backend and frontend gates, private browser approval/rejection/correction, and synthetic live planning. Earlier open-gate notes below are historical. |
-| 8 | IN_PROGRESS | D8.1-D8.3 verified: frozen corpus, live/replay comparison and 98-test regression pass; D8.4 logging gate remains open. Historical test quota loss is documented. |
+| 8 | VERIFIED | D8.1-D8.4 verified: measured live/replay comparison, final 102-test regression pass and local JSON run/step telemetry. Historical test quota loss and small-sample limits remain documented. |
 | 9 | NOT_STARTED | |
 | 10 | NOT_STARTED | |
 
@@ -358,3 +358,16 @@ The MCP lifecycle fix and timeout-budget adjustment are committed in `08f8a0d` a
 - Model evidence remains D8.2's eight calls on `openai/gpt-oss-20b`, v1 accepted 2/4, v2 accepted 4/4, known 5,017 tokens plus two unknown failed-call usages; full latency/sample details remain in `docs/evaluation.md`. Provider unavailable failures remain recorded, with no speculative diagnosis or retries in D8.3.
 - Updated `docs/evaluation.md` and `docs/daily/day-08.md`. No deployment, billing changes, new model calls or D8.3 commit/push. Temporary-directory Git scan warnings remain; relevant source checks pass.
 - Next action: D8.4 only. Suggested commit: `test: preserve quota history during regression checks`.
+
+## Ticket log - D8.4 (2026-12-18)
+
+- Status: VERIFIED (ticket and Day 8 gate). Overall project remains IN_PROGRESS; Day 9 has not started.
+- D8.3 committed at owner request as `4d01f47` (`test: preserve quota history during regression checks`); staged diff check passed. No push.
+- Added `backend/app/core/logging.py`, `backend/tests/test_logging.py`, `backend/tests/mcp_logging_worker.py`, `docs/observability.md`. Integrated API middleware, graph planner events, live usage events, coordinator/attempt/receipt events, verification events and MCP stderr events; updated real-MCP tests and Day 8 documentation.
+- Metadata is allowlisted and bounded. HTTP request IDs are generated server-side, context is reset on errors, run UUID and step IDs correlate across MCP process boundaries. Raw messages/args/exception traces are omitted from app JSON output; Uvicorn URL access logs are suppressed and diagnostic handlers safely formatted. No raw intake, draft, claim token or session bearer fields are logged by application events. Third-party/platform logs are not claimed to share this schema.
+- Actual focused checks from backend: `python -m pytest -o addopts= -q -p no:cacheprovider tests/test_logging.py tests/test_mcp_tools.py::test_stdio_tools_execute_exact_approved_plan_and_save_draft_only --tb=short` passed 5 tests. Final logging/lifecycle set with `test_stdio_startup_lists_allowlisted_tools_without_business_writes` passed 5 tests after formatter refinements. Commands used `.venv/Scripts/python.exe` with approved PostgreSQL/subprocess permission.
+- Full `.venv/Scripts/python.exe -m pytest -o addopts= -q -p no:cacheprovider --tb=short` passed 102 tests in 89.93 seconds, one existing FastAPI telemetry deprecation warning. The suite exercises real synthetic approved MCP effects/receipts and recovery while using replay/fake inference.
+- Final backend checks: Ruff check passed; Ruff format check passed (80 files); `mypy --platform linux app run_api.py` passed (50 source files), using `.venv/Scripts/python.exe` against app/migrations/tests/launcher as applicable. Frontend `npm.cmd run lint`, `format:check`, `typecheck`, and permission-approved `build` all exited 0; static `/` and `/_not-found` exported. Generated tracked TypeScript cache restored to its clean starting content.
+- Initial findings: handler marker typing fixed with a handler subclass; pytest/SDK inherited stderr required a process helper for reliable log capture; helper strict UUID validation fixed by using JSON validation. An early helper configuration also required explicit separation of its unused primary DB reference from TEST_DATABASE_URL. Failed runs were not counted as passes. No production policy or database schema changes.
+- Limits: logs are local diagnostics, not authoritative receipts or an external distributed tracing service. Hosting ingestion/retention remains unverified. D8.2's historical test quota loss and unknown usage remain documented; no counters were invented and no new live calls were made.
+- Next action: D9.1 only after authorization; no build-container/deployment work started here. Suggested commit: `feat: add safe structured workflow telemetry`. D8.4 changes remain uncommitted.

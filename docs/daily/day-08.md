@@ -1,8 +1,8 @@
 # Day 08 — Evaluation and regression evidence
 
-Status: IN_PROGRESS
+Status: VERIFIED (Day 8; later release gates remain open)
 Date: 2026-12-18
-Tickets completed: D8.1, D8.2, D8.3
+Tickets completed: D8.1, D8.2, D8.3, D8.4
 
 ## What we did and why
 
@@ -52,8 +52,9 @@ Quota and usage metadata were retained. Unknown usage on failed calls is not zer
 
 ## Exit gate and next step
 
-D8.1, D8.2 and D8.3 verified. Day 8 remains incomplete pending D8.4 logging
-correlation. Suggested next commit: `test: preserve quota history during regression checks`.
+D8.1-D8.4 verified. Day 8's measured evaluation, safety/recovery regression and
+local logging gates pass. Next ticket is D9.1; it has not started. Suggested next
+commit: `feat: add safe structured workflow telemetry`.
 
 ## D8.3 verification and correction
 
@@ -74,3 +75,30 @@ gap is documented in evaluation.md; no missing reservation was invented or resto
 No new inference or application-policy changes occurred in D8.3. Synthetic effects
 within the regression suite followed existing isolated approval fixtures; no
 hosted/private employee run was approved or resumed.
+
+## D8.4 logging and final Day 8 gate
+
+D8.3 was committed as `4d01f47` at the owner's request; no push occurred.
+Added `backend/app/core/logging.py`, integrated generated request IDs and explicit
+run/step events into the API, graph, planner usage, coordinator, verifier and MCP
+client/server. No payloads or arbitrary exception text enter application JSON logs.
+MCP stays on stderr; Uvicorn raw URL access logs are suppressed. See
+[observability.md](../observability.md) for fields, correlation and limits.
+
+The full backend suite passed 102 tests in 89.93 seconds with the existing telemetry
+warning. Ruff/format passed (80 files), Linux-target mypy passed (50 source files).
+Frontend lint, Prettier, typecheck and permission-approved production export passed.
+The generated tracked TypeScript cache was restored to its original content.
+
+Initial checks found a handler typing error, fixed with a typed handler subclass.
+The first real-MCP assertion could not capture the SDK's inherited stderr handle;
+an isolated helper now captures both streams reliably. The helper initially failed
+strict UUID parsing from a Python dict, then passed using the JSON validation API.
+The test database separation guard remains active in that helper. The corrected
+focused five-test set passed; the final five logging/lifecycle tests also passed
+after safe Uvicorn formatter refinements. Failures were retained as failures until
+their corrected reruns passed.
+
+No extra live inference, external tracing, deployment or billing change occurred.
+Historical quota loss remains documented; it does not change the retained live
+observations, unknown usage or sample-size limitations. D8.4 changes remain uncommitted.

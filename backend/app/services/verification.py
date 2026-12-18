@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.logging import emit_event
 from app.db.models import (
     AuditEvent,
     CrmRecord,
@@ -118,6 +119,13 @@ async def verify_and_report_run(
                 )
             )
             await session.commit()
+            emit_event(
+                "verification_finished",
+                run_id=run_id,
+                status=run.status,
+                plan_version=plan.plan_version,
+                error_code=run.failure_code,
+            )
     counts = await _verified_effect_counts(session, receipts)
     try:
         proposed = ProposedPlan.model_validate(plan.plan_json)

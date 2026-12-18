@@ -12,12 +12,14 @@ from app.api.routers.auth import router as auth_router
 from app.api.routers.runs import router as runs_router
 from app.core.config import get_settings
 from app.core.errors import ApiError
+from app.core.logging import RequestLoggingMiddleware, configure_logging
 from app.db.session import database
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Release the shared database connection pool during application shutdown."""
+    configure_logging()
     yield
     await database.dispose()
 
@@ -38,6 +40,7 @@ app.add_middleware(
 )
 app.include_router(auth_router)
 app.include_router(runs_router)
+app.add_middleware(RequestLoggingMiddleware)
 
 
 @app.exception_handler(ApiError)

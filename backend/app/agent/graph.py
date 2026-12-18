@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.agent.state import AgentState
+from app.core.logging import emit_event
 from app.llm.base import ProviderResult
 from app.llm.errors import PlannerError
 from app.schemas.planning import NormalizedRequest, OnboardingInput
@@ -119,6 +120,9 @@ def build_planning_graph(
             request = NormalizedRequest.model_validate(state["normalized_request"])
             result = await planner(request)
         except PlannerError as error:
+            emit_event(
+                "planner_failed", run_id=state["run_id"], error_code=error.code, mode=expected_mode
+            )
             return _failed("plan", error.code)
         except ValidationError:
             return _failed("plan", "normalized_request_invalid")
@@ -126,6 +130,16 @@ def build_planning_graph(
             return _failed("plan", "planner_dependency_unavailable")
         if result.mode != expected_mode:
             return _failed("plan", "planner_mode_mismatch")
+        emit_event(
+            "planner_result",
+            run_id=state["run_id"],
+            mode=result.mode,
+            model=result.model,
+            prompt_version=result.prompt_version,
+            latency_ms=result.latency_ms,
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+        )
         return {
             "status": "PLANNING",
             "plan": result.plan.model_dump(mode="json"),

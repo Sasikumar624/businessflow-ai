@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.logging import configure_logging, emit_event
 from app.db.session import database
 from app.mcp_tools.contracts import ToolInvocation, ToolReceiptResult
 from app.mcp_tools.execution import (
@@ -25,7 +26,7 @@ from app.schemas.planning import (
     UpsertCrmArguments,
 )
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("app.mcp_tools.server")
 
 
 def build_server(
@@ -43,12 +44,19 @@ def build_server(
     async def invoke(tool: ToolName, arguments: ToolArguments) -> ToolReceiptResult:
         try:
             async with factory() as session, session.begin():
-                return await execute_approved_step(
+                result = await execute_approved_step(
                     session,
                     invocation=invocation,
                     tool=tool,
                     arguments=arguments,
                 )
+            emit_event(
+                "mcp_step_committed",
+                run_id=invocation.run_id,
+                step_id=tool,
+                plan_version=invocation.plan_version,
+            )
+            return result
         except ToolExecutionDenied as error:
             raise ToolError(error.code) from None
         except ValidationError:
@@ -127,11 +135,13 @@ def _load_invocation() -> ToolInvocation:
 def main() -> None:
     """Run stdio only; use Psycopg's required selector loop in the Windows child."""
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)
+    configure_logging()
     if sys.platform == "win32":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     logger.info("MCP child process entered main")
     invocation = _load_invocation()
+    emit_event("mcp_started", run_id=invocation.run_id, plan_version=invocation.plan_version)
     logger.info(
         "MCP invocation validated run_id=%s plan_version=%d",
         invocation.run_id,

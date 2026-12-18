@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
+from app.core.logging import emit_event
 from app.db.models import LlmUsage, UserSession
 from app.llm.base import PlannerProvider, ProviderResult
 from app.llm.errors import (
@@ -189,3 +190,14 @@ async def _record_usage(
         )
     )
     await db.commit()
+    emit_event(
+        "planner_attempt",
+        mode="live",
+        model=MODEL_ID,
+        prompt_version=PROMPT_VERSION,
+        latency_ms=latency_ms,
+        status=status,
+        error_code=error_code,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+    )

@@ -91,7 +91,8 @@ benchmark. Neither prompt has been tuned after observing these results. No repai
 rate, execution completion rate or workflow safety rate is established by this run.
 
 D8.3's full PostgreSQL/MCP/security/recovery regression rerun passed below.
-D8.4 structured logging correlation remains open; Day 8 is incomplete.
+D8.4 local structured logging correlation is verified in [observability.md](observability.md).
+Day 8's evaluation/regression/logging gate is verified; later release gates remain open.
 
 ## Observed comparison — 2026-12-18
 
