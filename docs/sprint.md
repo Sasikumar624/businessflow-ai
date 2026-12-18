@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 8
-- Next ticket: D8.3 full regression tests and failure review
+- Next ticket: D8.4 structured logging and trace correlation
 - Overall status: IN_PROGRESS
 - Last code commit: `07a9a7b` (bounded MCP startup budgets for low-CPU instances)
 
@@ -31,7 +31,7 @@
 | 5 | VERIFIED | Reran the real MCP stdio suite with subprocess permission: 7 passed. The complete backend suite then passed 63 tests; approval, isolation, CSRF, cookie, and no-claim coverage passed. |
 | 6 | VERIFIED | D6.1–D6.3 verified; full backend suite: 66 passed. D6.4 hosted run `0c5ad83c-1f0a-4705-94f3-c744ce08ee9c` completed on deployed commit `07a9a7b`: report verified 1 customer, 1 CRM record, 1 draft, 0 emails sent, 3 receipts, and 3 attempts. Render Free memory/CPU metrics remain unavailable; no billing change. Production image MCP startup/tool discovery peaked at 275.3 MiB under 512 MiB at 0.1 CPU; Render dashboard metrics unavailable on Free, no billing change. |
 | 7 | VERIFIED | Latest exit review on 2026-12-18 records the backend and frontend gates, private browser approval/rejection/correction, and synthetic live planning. Earlier open-gate notes below are historical. |
-| 8 | IN_PROGRESS | D8.1 and D8.2 verified: frozen corpus, replay artifacts and an eight-call live prompt comparison; full regression and logging gates remain open. |
+| 8 | IN_PROGRESS | D8.1-D8.3 verified: frozen corpus, live/replay comparison and 98-test regression pass; D8.4 logging gate remains open. Historical test quota loss is documented. |
 | 9 | NOT_STARTED | |
 | 10 | NOT_STARTED | |
 
@@ -344,3 +344,17 @@ The MCP lifecycle fix and timeout-budget adjustment are committed in `08f8a0d` a
 - Limits: tiny regression-oriented cohort, two normalized inputs equivalent, no held-out accuracy claim; provider errors remain sanitized unavailable categories, not diagnosed semantic misses. No prompt promotion, approval, email, deployment, billing change or D8.2 commit/push.
 - Next action: D8.3 only. Suggested commit: `test: add bounded replay and live prompt evaluation`.
 - Final verification: focused tests reran after the eight-call cap change and passed 35 tests; repository `git -c safe.directory=E:/businessflow-ai diff --check` exited 0. Git status still emits access-denied scan warnings for pre-existing temporary directories. D8.2 changes remain uncommitted.
+
+## Ticket log - D8.3 (2026-12-18)
+
+- Status: VERIFIED (ticket); Day 8 remains IN_PROGRESS pending D8.4.
+- D8.2 committed at owner request as `6726173` (`test: add bounded replay and live prompt evaluation`); staged diff check passed. No push.
+- Fixed cleanup in `backend/tests/test_llm_quota.py` and `backend/tests/test_planning_repair.py`: synthetic future quota windows replace current-time shared reservations; cleanup targets only owned windows. `backend/tests/conftest.py` adds a sentinel/snapshot fixture proving unrelated global reservations survive. No production quota or approval policy changes.
+- Actual focused command from backend: `.venv/Scripts/python.exe -m pytest -o addopts= -q -p no:cacheprovider tests/test_llm_quota.py tests/test_planning_repair.py` passed 2 tests. Full command `.venv/Scripts/python.exe -m pytest -o addopts= -q -p no:cacheprovider --tb=short` passed 98 tests in 95.56 seconds with one existing FastAPI telemetry deprecation warning; permission granted for isolated PostgreSQL and real MCP subprocesses. No new live inference.
+- Actual backend quality commands: `.venv/Scripts/python.exe -m ruff check app migrations tests run_api.py` passed; corresponding `ruff format --check` passed (77 files); `.venv/Scripts/python.exe -m mypy --platform linux app run_api.py` passed (49 source files).
+- Actual frontend commands from frontend: `npm.cmd run lint`, `npm.cmd run format:check`, `npm.cmd run typecheck` passed. Initial `npm.cmd run build` compiled but failed with `spawn EPERM`; permission-approved rerun exited 0 and exported `/` and `/_not-found`. The generated tracked `tsconfig.tsbuildinfo` was restored byte-for-byte from HEAD because it was clean before verification.
+- Suite evidence: existing real-MCP assertions cover three ordered sandbox effects/receipts, duplicate and concurrent call idempotency, changed-argument/unknown-tool/missing-approval denial, transient failure capped at three attempts, crash recovery with receipt reuse and stale-worker denial. API/security tests cover session/role/CSRF, rejection, exact hash and stale approval. All passed within the 98 tests; no unmeasured coverage percentage or remote CI result is claimed.
+- Historical correction: old cleanup ran during D8.2's final focused rerun after live evaluation and erased global quota rows from the isolated test DB. D8.3 read-only inspection found no global buckets, eight retained evaluation usage rows (6 success/2 failure), two revoked evaluation sessions and zero customer/CRM/outbox rows in those scopes. The previous retained-quota claim is superseded; exact deleted windows were not reconstructed. New snapshot assertions verify preservation going forward. Retained usage/provider limits must govern any later live evaluation; missing test counters do not imply unused allowance.
+- Model evidence remains D8.2's eight calls on `openai/gpt-oss-20b`, v1 accepted 2/4, v2 accepted 4/4, known 5,017 tokens plus two unknown failed-call usages; full latency/sample details remain in `docs/evaluation.md`. Provider unavailable failures remain recorded, with no speculative diagnosis or retries in D8.3.
+- Updated `docs/evaluation.md` and `docs/daily/day-08.md`. No deployment, billing changes, new model calls or D8.3 commit/push. Temporary-directory Git scan warnings remain; relevant source checks pass.
+- Next action: D8.4 only. Suggested commit: `test: preserve quota history during regression checks`.

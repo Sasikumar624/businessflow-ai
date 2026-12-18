@@ -2,10 +2,12 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import pytest
 from pydantic import SecretStr
 from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.models import LlmQuotaBucket, LlmUsage, User, UserSession
@@ -13,6 +15,7 @@ from app.db.session import database
 from app.llm.base import ProviderResult
 from app.llm.replay import ReplayPlanner
 from app.schemas.planning import NormalizedRequest
+from app.services.llm_quota import reserve_live_attempt
 from app.services.planning import plan_live
 from tests.conftest import run_db
 
@@ -44,8 +47,17 @@ class RepairingProvider:
         return self._valid_result
 
 
-def test_live_planning_repairs_once_and_records_each_attempt(monkeypatch) -> None:
+@pytest.mark.usefixtures("preserve_global_quota")
+def test_live_planning_repairs_once_and_records_each_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     session_id, user_id = uuid4(), uuid4()
+    quota_start = datetime(2600, 1, 1, tzinfo=UTC) + timedelta(days=session_id.int % 100_000)
+
+    async def reserve_synthetic_attempt(db: AsyncSession, *, session_id: UUID) -> None:
+        await reserve_live_attempt(db, session_id=session_id, now=quota_start)
+
+    monkeypatch.setattr("app.services.planning.reserve_live_attempt", reserve_synthetic_attempt)
     request = NormalizedRequest(
         company_name="Acme Ltd",
         contact_name="Priya Sharma",
@@ -107,6 +119,7 @@ def test_live_planning_repairs_once_and_records_each_attempt(monkeypatch) -> Non
             await db.execute(
                 delete(LlmQuotaBucket).where(
                     LlmQuotaBucket.bucket_key.in_([str(session_id), "all"])
+                    & (LlmQuotaBucket.window_start == quota_start)
                 )
             )
             await db.execute(delete(UserSession).where(UserSession.id == session_id))

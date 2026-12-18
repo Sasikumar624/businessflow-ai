@@ -2,7 +2,7 @@
 
 Status: IN_PROGRESS
 Date: 2026-12-18
-Tickets completed: D8.1, D8.2
+Tickets completed: D8.1, D8.2, D8.3
 
 ## What we did and why
 
@@ -52,6 +52,25 @@ Quota and usage metadata were retained. Unknown usage on failed calls is not zer
 
 ## Exit gate and next step
 
-D8.1 and D8.2 verified. Day 8 remains incomplete pending D8.3 full regression
-and D8.4 logging correlation. Suggested next commit:
-`test: add bounded replay and live prompt evaluation`.
+D8.1, D8.2 and D8.3 verified. Day 8 remains incomplete pending D8.4 logging
+correlation. Suggested next commit: `test: preserve quota history during regression checks`.
+
+## D8.3 verification and correction
+
+D8.2 was committed as `6726173` at the owner's request; no push occurred.
+The full PostgreSQL/MCP suite passed 98 tests in 95.56 seconds, with the existing
+telemetry warning. Backend Ruff/format/mypy and all frontend quality checks passed;
+the production export required a permission-approved rerun after `spawn EPERM`.
+The generated tracked TypeScript cache was restored to its pre-check content.
+
+Fixed two tests whose cleanup deleted every global quota row. Test reservations
+now use isolated synthetic time windows. A new fixture proves unrelated global
+rows survive both tests. The focused pair passed before the full suite ran.
+
+The earlier D8.2 final focused run used the old cleanup, so its global quota rows
+were already missing when D8.3 inspected the database. Eight evaluation usage rows,
+two revoked sessions and zero scoped business rows remain. The historical ledger
+gap is documented in evaluation.md; no missing reservation was invented or restored.
+No new inference or application-policy changes occurred in D8.3. Synthetic effects
+within the regression suite followed existing isolated approval fixtures; no
+hosted/private employee run was approved or resumed.

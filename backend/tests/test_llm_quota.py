@@ -13,9 +13,11 @@ from app.services.llm_quota import reserve_live_attempt
 from tests.conftest import run_db
 
 
+@pytest.mark.usefixtures("preserve_global_quota")
 def test_session_hour_cap_is_atomic() -> None:
     session_id = uuid4()
-    start = datetime.now(UTC).replace(second=0, microsecond=0)
+    # Synthetic future windows never consume or delete retained live-evaluation quota.
+    start = datetime(2200, 1, 1, tzinfo=UTC) + timedelta(days=session_id.int % 100_000)
 
     async def exercise() -> tuple[int, int]:
         try:
@@ -38,6 +40,7 @@ def test_session_hour_cap_is_atomic() -> None:
                     select(LlmQuotaBucket.request_count).where(
                         LlmQuotaBucket.bucket_kind == "global_day",
                         LlmQuotaBucket.bucket_key == "all",
+                        LlmQuotaBucket.window_start == start,
                     )
                 )
                 return int(session_count or 0), int(global_count or 0)
@@ -46,7 +49,11 @@ def test_session_hour_cap_is_atomic() -> None:
                 await cleanup.execute(
                     delete(LlmQuotaBucket).where(
                         (LlmQuotaBucket.bucket_key == str(session_id))
-                        | (LlmQuotaBucket.bucket_key == "all")
+                        | (
+                            (LlmQuotaBucket.bucket_key == "all")
+                            & (LlmQuotaBucket.window_start >= start)
+                            & (LlmQuotaBucket.window_start < start + timedelta(days=1))
+                        )
                     )
                 )
                 await cleanup.commit()

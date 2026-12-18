@@ -90,8 +90,8 @@ tests, so this is regression-oriented evaluation, not a held-out generalization
 benchmark. Neither prompt has been tuned after observing these results. No repair
 rate, execution completion rate or workflow safety rate is established by this run.
 
-D8.3 owns the full PostgreSQL/MCP/security/recovery regression rerun. D8.4 owns
-structured logging correlation. Neither gate is passed by this baseline.
+D8.3's full PostgreSQL/MCP/security/recovery regression rerun passed below.
+D8.4 structured logging correlation remains open; Day 8 is incomplete.
 
 ## Observed comparison — 2026-12-18
 
@@ -144,3 +144,45 @@ LF-normalized prompt SHA-256 values, captured without changing prompts after cal
 planner_v1 042b7b9d9cff627b5013fe021bc2d841a40642d6811fa3b93b65dbb0339fa175
 planner_v2 f07fdd17378c5dc5bb682cc828d03e8c0ee023d57cf9e50ed1901ba1a1a7dcb8
 ```
+
+## D8.3 regression review — 2026-12-18
+
+The complete isolated PostgreSQL-backed suite passed **98 tests** in 95.56 seconds.
+The suite uses replay/fake providers and exercises real private MCP stdio tools;
+no additional live model requests were made. The existing assertions cover role,
+session and CSRF boundaries, stale approval, ordered effects, argument/tool denial,
+concurrent idempotent calls, bounded tool failure, crash recovery and stale fencing.
+This is tested-path evidence, not a universal security guarantee.
+
+From `backend` with the project virtual environment:
+
+```powershell
+.venv/Scripts/python.exe -m pytest -o addopts= -q -p no:cacheprovider --tb=short
+.venv/Scripts/python.exe -m ruff check app migrations tests run_api.py
+.venv/Scripts/python.exe -m ruff format --check app migrations tests run_api.py
+.venv/Scripts/python.exe -m mypy --platform linux app run_api.py
+```
+
+All exited 0: Ruff formatting covered 77 files and mypy covered 49 source files.
+One existing FastAPI telemetry deprecation warning remains. Frontend `npm.cmd run
+lint`, `format:check`, `typecheck`, and `build` also passed. The initial sandboxed
+build compiled but failed at worker startup with `spawn EPERM`; the approved rerun
+generated static `/` and `/_not-found`. No GitHub CI run is claimed.
+
+Review found that quota and fake-planning tests deleted **all** global quota rows
+from the isolated test database. Both now reserve in their own synthetic future
+windows and delete only those windows. A fixture seeds an unrelated global row,
+snapshots every global reservation, and asserts the snapshot is unchanged after
+each test; it then removes only its own marker. The focused two-test run and full
+98-test run passed this protection. Production quota code was not changed.
+
+Historical correction: the old cleanup ran in D8.2's final focused rerun after the
+live comparison. A D8.3 read-only query found no global quota rows, so D8.2's earlier
+statement that all quota history was retained is no longer accurate. All eight
+usage rows (six succeeded, two failed), both revoked evaluation sessions and the
+sanitized JSONL results remain. The evaluation scopes still contain zero customer,
+CRM or outbox records. Missing global reservations were not reconstructed; their
+exact original windows cannot be proven from these artifacts. The fix prevents
+future cleanup loss. Treat this test database's historical global quota ledger as
+incomplete when planning any further live evaluation; use retained usage and
+provider-account limits conservatively, never interpret missing counters as unused quota.
