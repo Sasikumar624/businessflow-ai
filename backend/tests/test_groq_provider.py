@@ -78,6 +78,18 @@ def test_groq_provider_rejects_invalid_structured_output() -> None:
         asyncio.run(GroqPlanner(client).plan(synthetic_request()))
 
 
+def test_prompt_selection_is_allowlisted_and_server_controlled() -> None:
+    with pytest.raises(ValueError, match="Unsupported"):
+        GroqPlanner(object(), prompt_version="../../secrets")
+    completions = FakeCompletions(None)
+    client = SimpleNamespace(chat=SimpleNamespace(completions=completions))
+    with pytest.raises(PlannerOutputError):
+        asyncio.run(GroqPlanner(client, prompt_version="planner_v2").plan(synthetic_request()))
+    assert completions.request is not None
+    assert "planner_v2" in str(completions.request["messages"])
+    assert "Before returning the proposal" in str(completions.request["messages"])
+
+
 def test_groq_provider_rejects_untrusted_repair_feedback() -> None:
     completions = FakeCompletions(None)
     client = SimpleNamespace(chat=SimpleNamespace(completions=completions))

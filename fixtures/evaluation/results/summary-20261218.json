@@ -1,0 +1,65 @@
+{
+  "recorded-fixture": {
+    "rows": 13,
+    "attempts": 0,
+    "accepted": 0,
+    "pipeline_correct": 11,
+    "schema_valid": 0,
+    "schema_unknown": 0,
+    "input_tokens_known": 0,
+    "output_tokens_known": 0,
+    "unknown_usage_calls": 0,
+    "latency_n": 0,
+    "median_ms": null,
+    "p95_nearest_rank_ms": null,
+    "failures": [
+      {
+        "id": "E01",
+        "code": "replay_fixture_mismatch"
+      },
+      {
+        "id": "E11",
+        "code": "replay_fixture_mismatch"
+      }
+    ]
+  },
+  "planner_v1": {
+    "rows": 13,
+    "attempts": 4,
+    "accepted": 2,
+    "pipeline_correct": 11,
+    "schema_valid": 2,
+    "schema_unknown": 2,
+    "input_tokens_known": 1388,
+    "output_tokens_known": 363,
+    "unknown_usage_calls": 2,
+    "latency_n": 2,
+    "median_ms": 644.5,
+    "p95_nearest_rank_ms": 723,
+    "failures": [
+      {
+        "id": "E01",
+        "code": "planner_unavailable"
+      },
+      {
+        "id": "E11",
+        "code": "planner_unavailable"
+      }
+    ]
+  },
+  "planner_v2": {
+    "rows": 13,
+    "attempts": 4,
+    "accepted": 4,
+    "pipeline_correct": 13,
+    "schema_valid": 4,
+    "schema_unknown": 0,
+    "input_tokens_known": 2664,
+    "output_tokens_known": 602,
+    "unknown_usage_calls": 0,
+    "latency_n": 4,
+    "median_ms": 666.5,
+    "p95_nearest_rank_ms": 702,
+    "failures": []
+  }
+}

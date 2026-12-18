@@ -19,8 +19,11 @@ REPAIR_CODES = frozenset({"planner_invalid_output", "planner_semantic_invalid"})
 class GroqPlanner:
     """Call one fixed Groq model with strict JSON Schema and bounded timeout."""
 
-    def __init__(self, client: object) -> None:
+    def __init__(self, client: object, *, prompt_version: str = PROMPT_VERSION) -> None:
+        if prompt_version not in {"planner_v1", "planner_v2"}:
+            raise ValueError("Unsupported planner prompt version")
         self._client = client
+        self._prompt_version = prompt_version
 
     async def plan(
         self, request: NormalizedRequest, *, repair_feedback: str | None = None
@@ -41,7 +44,7 @@ class GroqPlanner:
                         "role": "user",
                         "content": json.dumps(
                             {
-                                "instructions": _load_prompt(),
+                                "instructions": _load_prompt(self._prompt_version),
                                 "intake": request.model_dump(),
                                 "repair_feedback": repair_feedback,
                             },
@@ -86,17 +89,17 @@ class GroqPlanner:
             mode="live",
             plan=plan,
             model=MODEL_ID,
-            prompt_version=PROMPT_VERSION,
+            prompt_version=self._prompt_version,
             latency_ms=max(0, int((time.perf_counter() - started) * 1000)),
             input_tokens=usage.prompt_tokens if usage else None,
             output_tokens=usage.completion_tokens if usage else None,
         )
 
 
-def _load_prompt() -> str:
+def _load_prompt(prompt_version: str = PROMPT_VERSION) -> str:
     from pathlib import Path
 
-    return (Path(__file__).resolve().parents[1] / "prompts" / "planner_v1.md").read_text(
+    return (Path(__file__).resolve().parents[1] / "prompts" / f"{prompt_version}.md").read_text(
         encoding="utf-8"
     )
 

@@ -2,7 +2,7 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 8
-- Next ticket: D8.2 separate replay and opt-in live evaluations
+- Next ticket: D8.3 full regression tests and failure review
 - Overall status: IN_PROGRESS
 - Last code commit: `07a9a7b` (bounded MCP startup budgets for low-CPU instances)
 
@@ -31,7 +31,7 @@
 | 5 | VERIFIED | Reran the real MCP stdio suite with subprocess permission: 7 passed. The complete backend suite then passed 63 tests; approval, isolation, CSRF, cookie, and no-claim coverage passed. |
 | 6 | VERIFIED | D6.1–D6.3 verified; full backend suite: 66 passed. D6.4 hosted run `0c5ad83c-1f0a-4705-94f3-c744ce08ee9c` completed on deployed commit `07a9a7b`: report verified 1 customer, 1 CRM record, 1 draft, 0 emails sent, 3 receipts, and 3 attempts. Render Free memory/CPU metrics remain unavailable; no billing change. Production image MCP startup/tool discovery peaked at 275.3 MiB under 512 MiB at 0.1 CPU; Render dashboard metrics unavailable on Free, no billing change. |
 | 7 | VERIFIED | Latest exit review on 2026-12-18 records the backend and frontend gates, private browser approval/rejection/correction, and synthetic live planning. Earlier open-gate notes below are historical. |
-| 8 | IN_PROGRESS | D8.1 verified: frozen 22-scenario corpus and deterministic scorers; measured comparisons and full regression gate remain open. |
+| 8 | IN_PROGRESS | D8.1 and D8.2 verified: frozen corpus, replay artifacts and an eight-call live prompt comparison; full regression and logging gates remain open. |
 | 9 | NOT_STARTED | |
 | 10 | NOT_STARTED | |
 
@@ -329,3 +329,18 @@ The MCP lifecycle fix and timeout-budget adjustment are committed in `08f8a0d` a
 - Limits: no live calls, full PostgreSQL/MCP suite, frontend gates, or deployment in this ticket. Frontend checks are not applicable to these backend-only evaluation additions; the full regression gate is D8.3. No business-table writes, email, provider usage, billing changes, commit or push. Existing Day 7 summary reconciled with its latest verified exit review.
 - Next action: D8.2, using the frozen inputs and documented denominators; do not infer measured model success from policy tests. Suggested commit: `test: freeze synthetic evaluation corpus and deterministic scorers`.
 - Final diff verification: initial check exposed CRLF rewriting of the sprint log; restored LF line endings before the final check.
+
+## Ticket log - D8.2 (2026-12-18)
+
+- Status: VERIFIED (ticket); Day 8 remains IN_PROGRESS.
+- D8.1 committed as `e6d11ec` at the user's request. Staging/commit required permission because `.git` is read-only in the sandbox. The staged whitespace check exposed CRLF in new fixture files; commit occurred before resolving it. D8.2 normalizes those files to LF without changing the corpus digest. No push occurred.
+- Added `backend/app/evals/runner.py`, `backend/app/prompts/planner_v2.md`, `backend/tests/test_evaluation_runner.py`; updated Groq adapter prompt allowlisting and its tests, evaluation documentation, daily report and sanitized JSONL/summary artifacts under `fixtures/evaluation/results/`.
+- Authorization: owner confirmed current Groq Free entitlement and allowance for at most eight calls / 16,384 reserved tokens. No retries or repairs, fixed model, two checked-in prompts, 22-second spacing, existing atomic per-session/minute/day quotas. No business execution path exists in the runner.
+- Actual commands from `backend`: `python -m app.evals.runner --output ../fixtures/evaluation/results/replay-v1-20261218.jsonl` exited 0. `python -m app.evals.runner --live --confirm-free --target test --output ../fixtures/evaluation/results/live-prompts-v1-20261218.jsonl` exited 0 after eight calls. Commands used `.venv/Scripts/python.exe`; live process had approved network/DB permission. Artifacts were aggregated with Python JSON/statistics using nearest-rank p95 on successful provider latencies only.
+- Results: replay 13 observations, two accepted recorded plans, nine correct preflight outcomes and two preserved fixture mismatches; zero live calls. Live v1 accepted 2/4 calls with E01/E11 unavailable errors and unknown usage; v2 accepted 4/4. Nine preflight outcomes per prompt were excluded from model-call metrics. Known usage 5,017 tokens plus two unknown failed-call usages; no billed-cost measurement was inferred. See `docs/evaluation.md` for full denominators, latency n and limitations.
+- Database evidence: read-only inspection of the latest eight isolated test usage records found six successes, two failures, two revoked evaluation sessions, and zero customer/CRM/outbox rows in their scopes. Metadata retained, no cleanup of quota history.
+- Checks: `.venv/Scripts/python.exe -m pytest -o addopts= -q -p no:cacheprovider tests/test_evaluation.py tests/test_evaluation_runner.py tests/test_groq_provider.py tests/test_planning_repair.py tests/test_replay_provider.py` passed 35 tests with one existing telemetry warning. Full source Ruff check passed, format check passed (77 files), `mypy --platform linux app run_api.py` passed (49 source files). Frontend checks not applicable; full PostgreSQL/MCP regression remains D8.3.
+- Initial failures: live local target rejected hosted configuration before calls; explicit isolated-test target added. Incorrect password-helper import corrected before calls. Prompt test initially expected its version heading to be absent; fixed to assert actual selected prompt content. Earlier failed commands were not counted as successful evaluation calls.
+- Limits: tiny regression-oriented cohort, two normalized inputs equivalent, no held-out accuracy claim; provider errors remain sanitized unavailable categories, not diagnosed semantic misses. No prompt promotion, approval, email, deployment, billing change or D8.2 commit/push.
+- Next action: D8.3 only. Suggested commit: `test: add bounded replay and live prompt evaluation`.
+- Final verification: focused tests reran after the eight-call cap change and passed 35 tests; repository `git -c safe.directory=E:/businessflow-ai diff --check` exited 0. Git status still emits access-denied scan warnings for pre-existing temporary directories. D8.2 changes remain uncommitted.
