@@ -85,3 +85,20 @@ Existing telemetry/editable/ESLint peer warnings are assessed in [ci.md](../ci.m
 No live inference occurred, and eight earlier evaluation usage rows remain. Removed
 the disposable Linux database volume/container/network after zero business-row counts.
 No secrets, deployment, push, billing change or D9.2 commit occurred.
+
+## D9.3 — Started; manual hosting handoff pending
+
+Committed D9.2 as `0f83d70` at the owner's request; staged diff check passed.
+Prepared [hosting-handoff.md](../hosting-handoff.md) with the exact existing-service
+configuration and execution order. No configuration save, schema change, push,
+deployment, live inference or business write occurred in this ticket.
+
+Public plan documentation was checked. Account-level plan/settings verification
+remains open: no Render/Neon API token or installed connector is available. Native
+Chrome navigation reached Render's login redirect; browser-host access was unavailable.
+Local configuration points to Neon with required TLS, without disclosing its URL.
+Restricted HTTP probes failed; the approved network probe timed out on health then
+returned 200 for readiness and root. That is not proof of the new commit being live.
+
+The owner requested step-by-step instructions; D9.3 remains IN_PROGRESS pending
+manual sign-in, exact-target review, CI and deployment authorization/verification.

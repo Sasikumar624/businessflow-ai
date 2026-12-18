@@ -2,9 +2,9 @@
 
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 9
-- Next ticket: D9.3 authorized hosting configuration (not started)
+- Next ticket: D9.3 hosting handoff and verification (IN_PROGRESS)
 - Overall status: IN_PROGRESS
-- Last code commit: `7d7f26c` (D9.1 locked multi-stage packaging)
+- Last code commit: `0f83d70` (D9.2 platform locks and replay CI gates)
 
 ### Day 7 employee access walkthrough — 2026-12-18
 
@@ -400,3 +400,13 @@ The MCP lifecycle fix and timeout-budget adjustment are committed in `08f8a0d` a
 - Initial failures: sandbox ensurepip/no-pip failure repaired by permission-approved venv setup; Linux CI-equivalent formatting caught the new script's root-vs-backend format mismatch, fixed then full rerun passed; local extra import check read ignored developer dotenv, corrected by isolating that subprocess without touching the file. Setuptools editable and root-in-disposable-build warnings were observed. No failure was recorded as a pass.
 - Retention/cleanup: read-only Windows test DB check retained eight evaluation usage records (6 success/2 failure); final Linux disposable customers/CRM/outbox counts were 0/0/0. Removed only the task database container/volume/network; task-local virtualenvs and verification image/cache remain ignored. No new live inference, hosted data change, deployment, push, billing change or D9.2 commit.
 - Evidence: `docs/ci.md`; Day 9 stays incomplete. Next: D9.3 only after authorization. Suggested commit: `ci: enforce platform locks and replay quality gates`.
+
+## Ticket log - D9.3 (2026-12-18)
+
+- Status: IN_PROGRESS; hosted account configuration, new deployment and exact-commit verification are not complete.
+- D9.2 committed at owner request as `0f83d70` (`ci: enforce platform locks and replay quality gates`); staged check passed. No push.
+- Read project hosting requirements and existing evidence; checked current official Render free/deploy/health-check documentation and Neon pricing. No paid resource or billing change is authorized. Render/Neon connectors were discoverable but not installed, and no provider API tokens are configured. Browser-host inventory failed; native Chrome inspection reached Render's login redirect, so account Free plans/settings remain unverified.
+- Sanitized local config inspection: DATABASE_URL points to Neon and requires TLS; no connection string/key was displayed. No DB connection/schema mutation or hosted business write performed in D9.3.
+- Actual probes: restricted urllib checks returned URLError for health/ready/root; the permission-approved HTTPS probe timed out on `/health`, then observed HTTP 200 JSON at `/ready` and HTTP 200 HTML at `/`. This neither identifies the live SHA nor proves the new image is deployed. No timeout was counted as a pass.
+- Owner requested a step-by-step manual procedure. Added `docs/hosting-handoff.md` and updated Day 9 report. Procedure covers verifying Free plans, disabling auto-deploy before push, four CI jobs, reviewing the exact existing Neon target before schema setup, production/replay/origin/TLS settings, `/ready` health checks and manual deployment of the exact passing SHA. No procedure step is claimed executed merely by documenting it.
+- Pending: manual sign-in/account verification and explicit authorization before push/deploy/configuration saves. The guide requires those approvals; no deployment approval was inferred from starting the ticket. No new accounts, secret transmission, billing, live calls or business writes. D9.4 has not started; Day 9 stays IN_PROGRESS.
