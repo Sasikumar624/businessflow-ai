@@ -1,5 +1,12 @@
 .git
-.env
+.env*
+**/.env*
+.aws
+.codex
+.agents
+.tmp
+**/.git
+**/venv
 .venv
 **/.venv
 **/__pycache__
@@ -9,8 +16,11 @@
 **/node_modules
 frontend/out
 frontend/.next
+frontend/tsconfig.tsbuildinfo
 backend/tests
 backend/.pip-tmp
 backend/pytest-cache-files-*
 docs
 *.log
+fixtures
+scripts

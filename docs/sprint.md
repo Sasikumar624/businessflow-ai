@@ -1,10 +1,10 @@
 # BusinessFlow AI — Sprint Progress
 
 - Baseline: `businessai-agent.md` v1.4
-- Active day: 8
-- Next ticket: D9.1 finalize multi-stage packaging (not started)
+- Active day: 9
+- Next ticket: D9.2 finalize CI and development dependency locks
 - Overall status: IN_PROGRESS
-- Last code commit: `07a9a7b` (bounded MCP startup budgets for low-CPU instances)
+- Last code commit: `c48ca58` (D8.4 safe structured workflow telemetry)
 
 ### Day 7 employee access walkthrough — 2026-12-18
 
@@ -32,7 +32,7 @@
 | 6 | VERIFIED | D6.1–D6.3 verified; full backend suite: 66 passed. D6.4 hosted run `0c5ad83c-1f0a-4705-94f3-c744ce08ee9c` completed on deployed commit `07a9a7b`: report verified 1 customer, 1 CRM record, 1 draft, 0 emails sent, 3 receipts, and 3 attempts. Render Free memory/CPU metrics remain unavailable; no billing change. Production image MCP startup/tool discovery peaked at 275.3 MiB under 512 MiB at 0.1 CPU; Render dashboard metrics unavailable on Free, no billing change. |
 | 7 | VERIFIED | Latest exit review on 2026-12-18 records the backend and frontend gates, private browser approval/rejection/correction, and synthetic live planning. Earlier open-gate notes below are historical. |
 | 8 | VERIFIED | D8.1-D8.4 verified: measured live/replay comparison, final 102-test regression pass and local JSON run/step telemetry. Historical test quota loss and small-sample limits remain documented. |
-| 9 | NOT_STARTED | |
+| 9 | IN_PROGRESS | D9.1 verified: final multi-stage image, locked Linux runtime, same-origin static serving, read-only HTTP smoke and 104 Linux regression tests. D9.2-D9.4 remain open. |
 | 10 | NOT_STARTED | |
 
 ## Ticket log
@@ -371,3 +371,18 @@ The MCP lifecycle fix and timeout-budget adjustment are committed in `08f8a0d` a
 - Initial findings: handler marker typing fixed with a handler subclass; pytest/SDK inherited stderr required a process helper for reliable log capture; helper strict UUID validation fixed by using JSON validation. An early helper configuration also required explicit separation of its unused primary DB reference from TEST_DATABASE_URL. Failed runs were not counted as passes. No production policy or database schema changes.
 - Limits: logs are local diagnostics, not authoritative receipts or an external distributed tracing service. Hosting ingestion/retention remains unverified. D8.2's historical test quota loss and unknown usage remain documented; no counters were invented and no new live calls were made.
 - Next action: D9.1 only after authorization; no build-container/deployment work started here. Suggested commit: `feat: add safe structured workflow telemetry`. D8.4 changes remain uncommitted.
+
+## Ticket log - D9.1 (2026-12-18)
+
+- Status: VERIFIED (ticket); Day 9 remains IN_PROGRESS.
+- D8.4 committed at owner request as `c48ca58` (`feat: add safe structured workflow telemetry`), staged diff check passed. No push.
+- Files: `Dockerfile`, `.dockerignore`, `backend/requirements-linux.lock.txt`, `backend/app/main.py`, `backend/app/core/static.py`, `backend/tests/test_static.py`, `scripts/container_smoke.py`, `docs/deployment.md`, `docs/daily/day-09.md`, sprint and decisions records.
+- Built Node static export and Python dependency wheels in separate stages; final image installs the complete Linux runtime lock offline, copies application/migrations/export, runs UID 10001, replay by default, and keeps one Uvicorn worker on platform PORT. API/health/OpenAPI routes precede exported files; unknown API paths remain JSON 404. Base image digests were observed then pinned. No build-time secrets supplied.
+- Dependency command actually run: disposable Python 3.12 Linux container installed pip-tools 7.7.0 and compiled `pyproject.toml` to `requirements-linux.lock.txt` with stripped extras and no emitted index/trusted-host URLs. This is a resolver-produced Linux runtime lock, not a freeze; Windows/dev locks remain D9.2.
+- Docker engine initially stopped; `docker desktop start --timeout 45` succeeded with permission. `docker build --tag businessflow-ai:day9 .` passed, including the final rebuild after static-path fixes. Final manifest: `sha256:871451a60dc3086fc78dc6bf234f643f8381ebd3d6bd6e78b283bdc0fd074503`.
+- Started disposable PostgreSQL 17 and app containers on a task network. Default app command applied guarded local migrations to that synthetic DB; piped existing checkpoint setup with `--target local` succeeded. App ran PORT 8123, 512 MiB and 0.5 CPU limits. Piped `scripts/container_smoke.py` into the runtime: health/ready/root/query reload/OpenAPI and three CSS/JS assets 200; private auth 401; unknown API JSON 404; UID 10001; replay/live disabled; no Groq key, Node/npm/compiler/Pytest/pip-tools/project env files. `python -m pip check` found no broken requirements.
+- A separate disposable verification layer added Pytest 9.2.0 under runtime constraints and ran the whole Linux suite using read-only test/fixture mounts and the disposable DB: 104 passed in 49.16 seconds with one existing FastAPI telemetry deprecation warning. No live calls. Real MCP discovery also passed inside the unchanged production image, exactly three tools and zero tool invocations.
+- Read-only final DB counts: customers 0, CRM 0, outbox 0. Idle memory samples 116.2-116.3 MiB under 512 MiB; not a peak, 0.1-CPU or hosting measurement. Stopped/removed only the task app/DB containers, their disposable volume and temporary network; local image/cache retained.
+- Actual local quality from backend: `.venv/Scripts/python.exe -m ruff check app migrations tests run_api.py ../scripts/container_smoke.py` passed; corresponding format check passed (83 files); `.venv/Scripts/python.exe -m mypy --platform linux app run_api.py ../scripts/container_smoke.py` passed (52 files). Focused Windows `pytest -o addopts= -q -p no:cacheprovider tests/test_static.py --tb=short` passed 2 tests. Frontend export passed in Linux image build; unchanged frontend source retains Day 8 lint/type/format evidence.
+- Initial failures: static/API test failed until Windows path separators were normalized; first container HTTP smoke found export resolved one directory too high, fixed and rebuilt; smoke-script format and Any-return typing errors fixed before final checks. Build-stage root-pip and UID-range warnings were observed; runtime UID check confirms non-root. No failed command counted as passed.
+- Boundaries: no deployment, push, new inference, billing, hosted DB mutation, CI change or D9.1 commit. Day 9 stays incomplete until remaining tickets pass. Suggested commit: `build: package dashboard and API in a locked multi-stage image`. Next: D9.2 only.

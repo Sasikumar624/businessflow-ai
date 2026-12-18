@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -13,6 +14,7 @@ from app.api.routers.runs import router as runs_router
 from app.core.config import get_settings
 from app.core.errors import ApiError
 from app.core.logging import RequestLoggingMiddleware, configure_logging
+from app.core.static import mount_dashboard
 from app.db.session import database
 
 
@@ -71,3 +73,7 @@ async def readiness() -> JSONResponse:
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         content={"status": "not_ready", "reason": "database_unavailable_or_schema_pending"},
     )
+
+
+# API, health and OpenAPI routes must precede the static export.
+mount_dashboard(app, Path(__file__).resolve().parents[1] / "static")
