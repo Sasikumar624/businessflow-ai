@@ -99,6 +99,7 @@ export interface ReplayRunCreateResponse {
 }
 
 export interface PlanPreview {
+  owner_session_active: boolean;
   run_id: string;
   plan_version: number;
   plan_hash: string;

@@ -142,6 +142,35 @@ def test_approver_previews_exact_plan_and_stale_hash_is_conflict(client: TestCli
         cleanup_run(run_id, (owner_name, approver_name))
 
 
+def test_signed_out_operator_plan_cannot_be_approved(client: TestClient) -> None:
+    run_id, owner_name, approver_name = seed_pending_run()
+    try:
+        csrf = login(client, approver_name)
+        path = f"/api/v1/runs/{run_id}"
+        preview = client.get(f"{path}/plan").json()
+        assert preview["owner_session_active"] is True
+
+        async def end_operator_session() -> None:
+            async with database.session_factory() as db:
+                run = await db.get(Run, run_id)
+                assert run is not None
+                owner = await db.get(UserSession, run.session_id)
+                assert owner is not None
+                owner.revoked_at = datetime.now(UTC)
+                await db.commit()
+
+        run_db(end_operator_session())
+        assert client.get(f"{path}/plan").json()["owner_session_active"] is False
+        binding = {"plan_version": preview["plan_version"], "plan_hash": preview["plan_hash"]}
+        headers = {"Origin": TEST_ORIGIN, "X-CSRF-Token": csrf}
+        response = client.post(f"{path}/approve", headers=headers, json=binding)
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "operator_session_inactive"
+        assert client.post(f"{path}/reject", headers=headers, json=binding).status_code == 200
+    finally:
+        cleanup_run(run_id, (owner_name, approver_name))
+
+
 def test_valid_approval_is_durable_but_does_not_execute(client: TestClient) -> None:
     run_id, owner_name, approver_name = seed_pending_run()
     try:

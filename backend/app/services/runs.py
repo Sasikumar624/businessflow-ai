@@ -66,7 +66,7 @@ async def create_fixture_replay_run(
     database_url: str,
 ) -> tuple[Run, AgentState]:
     """Create and plan one known fixture for an active replay session after consent."""
-    owner = await _active_owner_session(session, session_id=session_id)
+    owner = await active_owner_session(session, session_id=session_id)
     if (
         owner is None
         or owner.role not in {"operator", "demo"}
@@ -125,7 +125,7 @@ async def replan_fixture_run(
     database_url: str,
 ) -> AgentState:
     """Replace a pending replay run with a newly selected packaged fixture."""
-    owner = await _active_owner_session(session, session_id=session_id)
+    owner = await active_owner_session(session, session_id=session_id)
     if (
         owner is None
         or owner.role not in {"operator", "demo"}
@@ -193,7 +193,7 @@ async def plan_or_replan_run(
     The lock is released before graph execution so no DB transaction spans a model
     request. The run stays in PLANNING until the graph result is committed.
     """
-    owner = await _active_owner_session(session, session_id=session_id)
+    owner = await active_owner_session(session, session_id=session_id)
     if owner is None:
         raise RunUnavailableError("The run is unavailable")
     run = await session.scalar(
@@ -297,7 +297,7 @@ async def read_run_checkpoint(
     graph: PlanningGraph,
 ) -> AgentState:
     """Authorize run and active session ownership before querying its checkpoint."""
-    owner = await _active_owner_session(session, session_id=session_id)
+    owner = await active_owner_session(session, session_id=session_id)
     if owner is None:
         raise RunUnavailableError("The run is unavailable")
     run = await session.scalar(select(Run).where(Run.id == run_id, Run.session_id == owner.id))
@@ -332,13 +332,13 @@ async def resume_approved_run(
     The approval reference is constructed from locked database rows. No caller-supplied
     approval identifier or decision is passed into the graph.
     """
-    approver = await _active_owner_session(session, session_id=session_id)
+    approver = await active_owner_session(session, session_id=session_id)
     if approver is None or approver.role != "approver" or approver.user_id != user_id:
         raise RunUnavailableError("The run is unavailable")
     run = await session.scalar(select(Run).where(Run.id == run_id).with_for_update())
     if run is None:
         raise RunUnavailableError("The run is unavailable")
-    owner = await _active_owner_session(session, session_id=run.session_id)
+    owner = await active_owner_session(session, session_id=run.session_id)
     if owner is None or owner.role != "operator" or owner.user_id == user_id:
         raise RunUnavailableError("The run is unavailable")
     if run.status != "WAITING_APPROVAL" or run.current_plan_version != plan_version:
@@ -443,7 +443,7 @@ async def _active_approver(session: AsyncSession, approval: Approval) -> bool:
     return actor is not None
 
 
-async def _active_owner_session(
+async def active_owner_session(
     session: AsyncSession,
     *,
     session_id: UUID,

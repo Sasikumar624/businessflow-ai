@@ -38,6 +38,7 @@ def test_run_history_is_session_scoped_and_paginated(client: TestClient) -> None
                         id=first_run_ids[0],
                         session_id=first_id,
                         status="NEEDS_INPUT",
+                        current_plan_version=1,
                         mode="replay",
                     ),
                     Run(
@@ -74,6 +75,10 @@ def test_run_history_is_session_scoped_and_paginated(client: TestClient) -> None
     outsider_audit = second_client.get(f"/api/v1/runs/{first_run_ids[0]}/audit")
     assert outsider_report.status_code == 404
     assert outsider_audit.status_code == 404
+    pending = client.get(f"/api/v1/runs/{first_run_ids[0]}/report")
+    assert pending.status_code == 200
+    assert pending.json()["status"] == "NEEDS_INPUT"
+    assert pending.json()["receipt_count"] == 0
 
     own_ids = first_ids | second_page_ids
 

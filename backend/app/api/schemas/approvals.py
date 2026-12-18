@@ -15,6 +15,7 @@ class PlanPreview(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     run_id: UUID
+    owner_session_active: bool
     plan_version: int = Field(gt=0)
     plan_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
     normalized_request: dict[str, object]

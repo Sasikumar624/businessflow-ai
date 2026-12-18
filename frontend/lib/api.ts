@@ -190,6 +190,7 @@ function isPlanStep(value: unknown): boolean {
 function isPlanPreview(value: unknown): value is PlanPreview {
   return (
     isRecord(value) &&
+    typeof value.owner_session_active === "boolean" &&
     typeof value.run_id === "string" &&
     typeof value.plan_version === "number" &&
     typeof value.plan_hash === "string" &&

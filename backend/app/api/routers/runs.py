@@ -47,6 +47,7 @@ from app.services.runs import (
     RunStateConflictError,
     RunUnavailableError,
     SessionUnavailableError,
+    active_owner_session,
     create_fixture_replay_run,
     replan_fixture_run,
     resume_approved_run,
@@ -200,7 +201,14 @@ async def replan_replay_run(
 async def run_report(run_id: UUID, auth: CurrentAuth, db: DbSession) -> RunReport:
     """Return only persisted sandbox effects and complete an executing run after verification."""
     run = await _accessible_run(db, run_id=run_id, auth=auth)
-    if run.current_plan_version is None:
+    if (
+        run.current_plan_version is None
+        or run.status in {"QUEUED", "PLANNING", "NEEDS_INPUT"}
+        or (
+            run.status == "FAILED"
+            and run.failure_stage in {"prepare", "plan", "validate", "persist_plan"}
+        )
+    ):
         return RunReport(
             run_id=run.id,
             status=cast(
@@ -304,6 +312,7 @@ async def preview_plan(run_id: UUID, auth: CurrentAuth, db: DbSession) -> PlanPr
     _validate_stored_plan(run, plan)
     return PlanPreview(
         run_id=run.id,
+        owner_session_active=await active_owner_session(db, session_id=run.session_id) is not None,
         plan_version=plan.plan_version,
         plan_hash=plan.plan_hash.hex(),
         normalized_request=plan.normalized_request,
@@ -473,6 +482,12 @@ async def _decide(
         )
     if run.status != "WAITING_APPROVAL" or run.current_plan_version != payload.plan_version:
         raise ApiError(409, "stale_plan", "The plan version is no longer current.")
+    if decision == "APPROVED" and await active_owner_session(db, session_id=owner.id) is None:
+        raise ApiError(
+            409,
+            "operator_session_inactive",
+            "The operator session ended. Ask the operator to submit a new request.",
+        )
     plan = await _current_plan(db, run, lock=True)
     _validate_stored_plan(run, plan)
     if not hmac.compare_digest(plan.plan_hash, bytes.fromhex(payload.plan_hash)):

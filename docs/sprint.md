@@ -1,10 +1,26 @@
 # BusinessFlow AI — Sprint Progress
 
 - Baseline: `businessai-agent.md` v1.4
-- Active day: 7
-- Next ticket: finish D7.3 browser acceptance walkthrough and Day 7 exit review
+- Active day: 8
+- Next ticket: D8.1 synthetic evaluation scenarios and deterministic scorers
 - Overall status: IN_PROGRESS
 - Last code commit: `07a9a7b` (bounded MCP startup budgets for low-CPU instances)
+
+### Day 7 employee access walkthrough — 2026-12-18
+
+- Day 7 exit review: VERIFIED 2026-12-18. The isolated PostgreSQL-backed backend suite passed 71 tests. Ruff check, format check, mypy, frontend lint, Prettier, typecheck, and static export passed. Browser acceptance exercised mobile sign-in, consent reset, incomplete request report and correction, separate operator/approver handoff, blocked approval after operator sign-out, authorized rejection, and a completed report after three real MCP sandbox steps. The completed report showed one customer, one CRM record, one draft, zero emails sent, three receipts, and three attempts. A synthetic private Groq request produced a semantically validated live three-step plan and stored its usage metadata. Live access is private; the public app stays in replay mode. No hosted deployment or billing change occurred.
+- Remaining product boundary: only two packaged synthetic fixture inputs are supported. Approval, execution, and the report are verified on disposable isolated test data. The Acme UI run whose operator signed out remains pending and has no approval. Day 7 is verified; evaluation, recovery browser walkthrough, and expanding run history remain future work.
+
+- Local runtime repair: API logs showed `POST /api/v1/runs` returning 500 because the LangGraph `checkpoints` table was missing, even though `/ready` reported ready. Ran `python scripts/checkpoint_setup.py --target local` against the loopback development database. A separate replay session then created the Northstar Labs sample, fetched a three-step plan in `WAITING_APPROVAL`, and read a report with zero customers, CRM writes, drafts and emails sent.
+
+- Applied the workspace concept to the running frontend in `frontend/app/page.tsx` and `frontend/app/globals.css`. Signed-out and signed-in screens use a navy navigation rail, two-tone ribbon mark, violet actions and teal replay indicators. The employee form comes first. Wide screens show the open plan alongside run history.
+- Visual follow-up verification: frontend lint, typecheck, format check and production export passed. A local Chromium walkthrough at 1440 × 960 verified the signed-out page and 216 px sidebar, opened an actual replay session, followed its history and request links, switched to 390 × 844 without horizontal overflow and signed out.
+
+- Updated `frontend/app/page.tsx` and `frontend/components/plan-review.tsx`. Employee sign-in explains the roles, approvers get a link to operator requests and a matching empty state, and public demo guidance describes its session boundary. Choosing another customer clears consent on intake and correction. Starting a new session also clears it.
+- Frontend commands: `npm.cmd run lint`, `npm.cmd run format:check`, and `npm.cmd run typecheck` passed. The first `npm.cmd run build` hit worker startup `spawn EPERM`. The permitted rerun exported the static routes successfully.
+- Backend: `python -m pytest -q -p no:cacheprovider tests/test_auth.py tests/test_approvals.py tests/test_runs_api.py` exited 0 against the isolated PostgreSQL test database, with one FastAPI telemetry deprecation warning.
+- A temporary Chromium runner exercised the exported app with real synthetic employee logins at 390 × 844. Keyboard sign-in worked, switching the intake customer cleared consent and disabled submission, and the operator dashboard fit the viewport. A separate approver opened a seeded operator plan, rejected it, and saw a report with zero customers created. Sign-out cleared the report. No page errors occurred.
+- Day 7 remains IN_PROGRESS. Private approval with execution, recovery, and missing-input correction still lack end-to-end employee browser evidence. This walkthrough exercised rejection only. The dashboard currently offers the most recent 25 runs, with no navigation to older requests.
 
 | Day | Status | Evidence / blocker |
 |---|---|---|

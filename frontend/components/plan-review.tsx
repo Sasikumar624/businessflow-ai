@@ -160,15 +160,16 @@ export function PlanReview({
       {session.can_approve ? (
         <div className="decision-actions">
           <p>
-            Approval applies only to the plan shown above. An authorized
-            approver must review it before the sandbox records are created.
+            {plan.owner_session_active
+              ? "Approval applies to this exact plan and starts sandbox execution."
+              : "The original operator session ended. Ask the operator to submit a new request and stay signed in during review."}
           </p>
           {approvalCommitted ? (
             <button
               className="button button-primary"
               type="button"
               onClick={() => onDecision("resume")}
-              disabled={busy}
+              disabled={busy || !plan.owner_session_active}
             >
               {busy ? "Resuming approved run…" : "Resume approved run"}
             </button>
@@ -186,7 +187,7 @@ export function PlanReview({
                 className="button button-primary"
                 type="button"
                 onClick={() => onDecision("approve")}
-                disabled={busy}
+                disabled={busy || !plan.owner_session_active}
               >
                 {busy ? "Saving decision…" : "Approve exact plan"}
               </button>
@@ -196,8 +197,8 @@ export function PlanReview({
       ) : (
         <p className="decision-hint">
           {session.is_demo
-            ? "You can review or change this sample. A separate authorized approver must approve the plan."
-            : "A separate authorized approver must sign in to approve or reject this plan."}
+            ? "This sample stays in your demo session. You can review and change it here. Staff approvals are available for private operator requests only."
+            : "Stay signed in until review and execution finish. An authorized reviewer can open this request from a separate browser session."}
         </p>
       )}
     </section>

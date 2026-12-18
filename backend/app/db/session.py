@@ -53,10 +53,17 @@ class Database:
         try:
             async with asyncio.timeout(4):
                 async with self._engine.connect() as connection:
-                    revision: object | None = await connection.scalar(
-                        text("SELECT version_num FROM alembic_version LIMIT 1")
+                    ready = await connection.scalar(
+                        text(
+                            "SELECT version_num = :revision "
+                            "AND to_regclass('checkpoints') IS NOT NULL "
+                            "AND to_regclass('checkpoint_blobs') IS NOT NULL "
+                            "AND to_regclass('checkpoint_writes') IS NOT NULL "
+                            "FROM alembic_version LIMIT 1"
+                        ),
+                        {"revision": EXPECTED_SCHEMA_REVISION},
                     )
-            return revision == EXPECTED_SCHEMA_REVISION
+            return ready is True
         except Exception as error:
             logger.warning("Database readiness check failed: %s", type(error).__name__)
             return False
