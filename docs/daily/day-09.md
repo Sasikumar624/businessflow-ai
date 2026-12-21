@@ -148,3 +148,14 @@ then passed unchanged. A fresh disposable Git checkout with Windows autocrlf
 enabled preserved LF bytes for all four files. Package pins and strict drift
 checks were preserved. See [ci.md](../ci.md) for the actual reproduction details;
 remote rerun and the exact Windows hosted failure log remain outstanding.
+
+## Passing CI and next deployment gate — 2026-12-21
+
+Read-only API checks now confirm run `50743500725` passed all four jobs for
+`8b188f1cfc84a2f0f44e6c917d6d3acf11f4bb54`. This resolves the remote CI gate;
+the older failures above are historical. Continued D9.3 and updated the hosting
+handoff to this exact candidate, already available on GitHub. Browser inspection
+failed with an expired-session error and both permitted hosted health probes
+failed with `WebException`. Free-plan/settings/deployed-SHA checks remain open.
+No configuration save, schema mutation, deployment or business write occurred.
+The deployment plan is ready for account verification and explicit owner approval.

@@ -1,13 +1,12 @@
 # Dependency locks and CI
 
-D9.2 was locally verified on 2026-12-18. Read-only inspection on 2026-12-21
-observed [run 50282988049](https://github.com/Sasikumar624/businessflow-ai/actions/runs/50282988049)
-for `9ce5c4d` failing both Linux and Windows lock-drift checks. Frontend passed;
-container was skipped. Detailed log download returned HTTP 403 without authenticated
-access. A Windows scratch-copy regeneration passed unchanged locally; this does
-not explain or clear the remote failures. The new workflow source commit `decb19b`
-has not been pushed by this task. A passing exact-commit run is required before
-release. Day 9 remains incomplete.
+D9.2's remote CI gate is now verified. Read-only GitHub API inspection on
+2026-12-21 confirmed [run 50743500725](https://github.com/Sasikumar624/businessflow-ai/actions/runs/50743500725)
+succeeded for `8b188f1cfc84a2f0f44e6c917d6d3acf11f4bb54`. Frontend, backend,
+windows-install and container jobs all concluded success. No remote test count
+is inferred from those job results. Earlier lock failures and local reproduction
+evidence below are historical. Hosted deployment remains unverified, so Day 9
+and release remain incomplete.
 
 ## Lock drift correction — 2026-12-21
 
@@ -36,9 +35,9 @@ Actual verification after the correction:
   change, so the earlier 112-test application result is historical evidence,
   not a newly rerun suite. No database, live inference or deployment was involved.
 
-The exact Windows hosted failure still needs its detailed log for confirmation;
-CRLF is a reproduced failure mode, not an observed runner configuration. A new
-passing exact-commit remote CI run is still required before deployment.
+The exact historical Windows failure was not established from its detailed log;
+CRLF was a reproduced failure mode. The subsequent passing exact-commit run at
+the top confirms the corrected revision passed both platform gates remotely.
 
 ## Dependency workflow
 
@@ -155,7 +154,6 @@ developer `.env`; the isolated retry disabled dotenv for that subprocess and pas
 without changing configuration code or the developer file. GitHub checkouts do not
 contain that ignored file.
 
-These are historical local results. The 2026-12-21 remote failure observations at
-the top supersede the earlier statement that no remote execution was observed.
-Hosted runner cache behavior, the cause of lock-check failure, hosting setup and
+These are historical local results. The later passing remote run at the top
+supersedes the earlier unobserved/failing-CI status. Hosting configuration and
 deployment remain unresolved. No push or deployment occurred in this review.

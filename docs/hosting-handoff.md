@@ -1,15 +1,27 @@
 # D9.3 — Existing-service deployment procedure
 
 Status: IN_PROGRESS; hosted configuration and deployment are not yet verified.
-Prepared 2026-12-18. D9.2 is committed as `0f83d70` on local `main`.
+Prepared 2026-12-18; deployment target updated 2026-12-21.
 This procedure updates the existing service; it does not create a new paid resource.
 
-2026-12-21 review: the current reviewed source commit is `decb19b`. Latest observed
-remote CI for `9ce5c4d` failed both platform lock checks; do not deploy that failed
-revision. Inspect authenticated CI logs and resolve the failure before proceeding
-to a passing exact-commit deployment. Public CI log access returned HTTP 403.
-Current health/readiness probes failed; historical HTTP 200 observations below
-are not current availability evidence. No push or deployment occurred in this review.
+Deployment candidate: **`8b188f1cfc84a2f0f44e6c917d6d3acf11f4bb54`**.
+[CI run 50743500725](https://github.com/Sasikumar624/businessflow-ai/actions/runs/50743500725)
+passed frontend, backend, windows-install and container jobs, confirmed through
+the public API. This revision is already on GitHub; no additional source push
+is needed for this candidate. Earlier failed CI revisions are superseded.
+Current health/readiness probes failed with `WebException`; historical HTTP 200
+observations below are not current availability evidence. Browser account
+inspection failed with an expired-session error, so Free plans, service settings
+and deployed SHA remain unverified. No deployment occurred in this review.
+
+Reviewable deployment plan: use only the existing Free Render service and Neon
+database; verify the exact existing database target before applying the already
+committed migrations/checkpointer setup if needed; preserve production HTTPS,
+one worker, `/ready`, assigned PORT and public replay/live-off settings; manually
+deploy the exact passing SHA above and verify endpoints/deploy logs. No new paid
+resources, billing, live model calls, email delivery or business-table writes are
+included. Hosted schema/configuration saves and deployment require explicit owner
+authorization before execution.
 
 1. Sign into the existing Render and Neon accounts. Confirm the service compute
    plan and Neon project are Free. Do not enable billing or select an upgrade.
@@ -18,20 +30,20 @@ are not current availability evidence. No push or deployment occurred in this re
 2. In the existing Render service's Settings, set Auto-Deploy to Off before pushing.
    This prevents a commit from deploying ahead of CI. Keep the existing service URL
    `https://businessflow-ai-qmp9.onrender.com` unless the dashboard shows another URL.
-3. Publish the already committed code from repository root:
+3. Confirm the local candidate from repository root:
 
    ```powershell
    Set-Location E:\businessflow-ai
    git status --short
-   git push origin main
+   git rev-parse 8b188f1
    ```
 
-   Do not stage or publish the ignored `.env` or credential files. Any uncommitted
-   handoff documentation is not included in that push. The agent has not pushed.
-4. On GitHub, open the CI run for `0f83d70` (or the exact newer commit you intend to
-   deploy). Wait for backend, windows-install, frontend and container jobs to succeed.
-   Stop on failure; do not interpret skipped jobs as a verified pass. No remote run
-   for this change has yet been observed.
+   Expect the exact candidate SHA above. Do not stage or publish ignored `.env`
+   or credential files. Documentation edits after this candidate do not change
+   its source. The agent has not pushed.
+4. On GitHub, open the passing CI run linked above and confirm its SHA is the one
+   selected in Render. All four jobs were observed successful. If selecting a
+   newer revision, verify its own CI; do not reuse another commit's passing result.
 5. Check the existing Neon connection in the ignored root `.env`: correct project
    and database, `postgresql+psycopg://` scheme and `sslmode=require` or stronger.
    Never paste the connection password/key into chat. After reviewing that exact

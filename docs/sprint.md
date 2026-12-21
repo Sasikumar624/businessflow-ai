@@ -4,7 +4,7 @@
 - Active day: 9
 - Next ticket: D9.3 hosting handoff and verification (IN_PROGRESS)
 - Overall status: IN_PROGRESS
-- Last code commit: `decb19b` (private synthetic intake and onboarding workflow)
+- Last code commit: `8b188f1` (stable platform dependency locks)
 
 ### Day 7 employee access walkthrough — 2026-12-18
 
@@ -448,3 +448,11 @@ The MCP lifecycle fix and timeout-budget adjustment are committed in `08f8a0d` a
 - Final native command from root: `.tmp/d92-windows/Scripts/python.exe scripts/lock_dependencies.py --check` passed unchanged using Python 3.12/pip-tools 7.7.0. Linux disposable-copy reproduction after correction passed editable install and `scripts/lock_dependencies.py --check`, both exit 0, both platform lock pairs unchanged. Resolver output is retained only in ignored `.tmp/d93-lock-review`; no credentials were copied into the container.
 - Docker engine was stopped; permitted `docker desktop start --timeout 45` succeeded. Docker access required permission; verification reused the existing local image and `--rm` containers, with no new hosted resources. Windows resolver and Docker verification ran with network/subprocess permission. No live calls or database effects.
 - `git diff --check` passed. No application tests rerun for this newline/checkout-policy-only correction; previous 112-test evidence remains historical. Detailed remote logs are still unavailable (HTTP 403 earlier); the Windows remote root cause is not asserted from the local CRLF reproduction. Remote rerun and hosted account/configuration gates remain open, so D9.3/Day 9/release stay IN_PROGRESS. No push/deployment/billing change.
+
+### D9.3 passing-CI deployment preparation (2026-12-21)
+
+- Owner reported CI success and authorized continuation. Starting tracked worktree was clean. Read-only GitHub API checks confirmed [run 50743500725](https://github.com/Sasikumar624/businessflow-ai/actions/runs/50743500725) completed successfully for exact SHA `8b188f1cfc84a2f0f44e6c917d6d3acf11f4bb54`. Separate jobs inspection confirmed frontend, backend, windows-install and container each concluded success; none was skipped. This resolves the previously failing remote CI gate. No remote test count is inferred from job conclusions.
+- Continued first unfinished ticket D9.3; D9.4 has not started. Prepared the hosting handoff around that passing SHA, which is already present on GitHub; no additional source push is needed to deploy this revision.
+- Computer/browser inventory exposed Chrome but no browser host. Native app selection stalled and failed with `unknown or expired node_repl continuation`; no Render/Neon account settings or deployment control were reached. Plugin discovery also failed with a transport/session error; no connector installation or credentials requested.
+- Restricted GitHub request failed; permission-approved API requests succeeded. Permission-approved HTTPS probes for both existing `/health` and `/ready` returned `WebException`; no current healthy status or deployed SHA established. These failures are not evidence that CI failed or that the service is necessarily down.
+- Updated CI, hosting and daily documentation only. No application/dependency/schema changes; no application suite rerun for documentation-only work. Next required manual step: sign into the existing Render/Neon accounts and verify both remain Free, then review the exact deployment plan in `docs/hosting-handoff.md`. Explicit owner authorization is still required for hosted configuration/schema saves and deployment of the passing SHA; no billing or business-table writes are included. D9.3/Day 9/release remain IN_PROGRESS.
