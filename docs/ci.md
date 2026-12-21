@@ -1,8 +1,13 @@
 # Dependency locks and CI
 
-D9.2 is implemented and locally verified. No GitHub Actions run for this change
-has been observed: nothing was pushed or manually dispatched. A remote green check
-must still be recorded before release. Day 9 remains incomplete.
+D9.2 was locally verified on 2026-12-18. Read-only inspection on 2026-12-21
+observed [run 50282988049](https://github.com/Sasikumar624/businessflow-ai/actions/runs/50282988049)
+for `9ce5c4d` failing both Linux and Windows lock-drift checks. Frontend passed;
+container was skipped. Detailed log download returned HTTP 403 without authenticated
+access. A Windows scratch-copy regeneration passed unchanged locally; this does
+not explain or clear the remote failures. The new workflow source commit `decb19b`
+has not been pushed by this task. A passing exact-commit run is required before
+release. Day 9 remains incomplete.
 
 ## Dependency workflow
 
@@ -119,5 +124,7 @@ developer `.env`; the isolated retry disabled dotenv for that subprocess and pas
 without changing configuration code or the developer file. GitHub checkouts do not
 contain that ignored file.
 
-Remote CI execution, cache behavior on hosted runners, hosting setup and deployment
-remain unverified for these changes. No pushed commit or fabricated CI URL is recorded.
+These are historical local results. The 2026-12-21 remote failure observations at
+the top supersede the earlier statement that no remote execution was observed.
+Hosted runner cache behavior, the cause of lock-check failure, hosting setup and
+deployment remain unresolved. No push or deployment occurred in this review.

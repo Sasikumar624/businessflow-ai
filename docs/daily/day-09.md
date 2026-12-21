@@ -130,3 +130,13 @@ sandbox run failed on those restrictions; it was not counted as a pass. The
 frontend build similarly required a permitted rerun after worker `spawn EPERM`.
 The existing telemetry deprecation warning remains. No live inference occurred.
 See the dated sprint entry for exact commands and remaining D9.3 gates.
+
+Committed the reviewed source as `decb19b`, then continued D9.3 with read-only
+checks. The latest observed remote CI run for `9ce5c4d` failed Linux and Windows
+lock-drift steps; frontend passed and container was skipped. A scratch-copy
+Windows lock regeneration passed unchanged with network permission, so the remote
+failure cause remains unverified. CI log download requires authenticated access
+(HTTP 403). Both Render health/readiness probes failed with `WebException` even
+on the permitted rerun. No new passing CI, healthy host or deployed SHA is claimed.
+The next step is authenticated CI-log inspection and hosted account verification;
+push/deploy/configuration changes still require explicit owner authorization.

@@ -4,7 +4,7 @@
 - Active day: 9
 - Next ticket: D9.3 hosting handoff and verification (IN_PROGRESS)
 - Overall status: IN_PROGRESS
-- Last code commit: `0f83d70` (D9.2 platform locks and replay CI gates)
+- Last code commit: `decb19b` (private synthetic intake and onboarding workflow)
 
 ### Day 7 employee access walkthrough — 2026-12-18
 
@@ -431,3 +431,11 @@ The MCP lifecycle fix and timeout-budget adjustment are committed in `08f8a0d` a
 - Frontend `npm.cmd run lint`, `format:check` and `typecheck` passed. `npm.cmd run build` compiled then failed with worker `spawn EPERM`; permission-approved rerun exited 0 and exported `/` and `/_not-found`. Restored tracked `tsconfig.tsbuildinfo` to its clean starting HEAD bytes.
 - `git diff --check` passed. Git initially refused the repository's ownership; subsequent commands use a command-scoped `safe.directory` exception, without changing global Git configuration. Existing inaccessible temporary-directory scan warnings are unrelated to the reviewed source.
 - D9.3 and release remain IN_PROGRESS: account Free plans, exact-commit remote CI/deployment, rendered-form acceptance and new bounded private-live acceptance remain unverified. No push, deployment, hosted schema/configuration change, billing or email delivery authorized by this review.
+
+### D9.3 hosting/CI continuation (2026-12-21)
+
+- Committed the reviewed source and verification evidence as `decb19bcb5e5d88ce03f535d76bfcf51d1d86333` (`feat: add private synthetic intake and clarify onboarding`), after staged whitespace review. Initial staging was denied by protected `.git` metadata; permitted staging/commit succeeded. No push.
+- Started the first unfinished ticket, D9.3, with read-only hosting/CI checks. Web-tool opens were inaccessible; restricted PowerShell HTTPS requests failed. The permission-approved HTTPS rerun still returned `WebException` for both `/health` and `/ready`; no healthy status or deployed SHA was observed.
+- GitHub public API inspection succeeded. Latest observed run [50282988049](https://github.com/Sasikumar624/businessflow-ai/actions/runs/50282988049), for `9ce5c4d4ebcde35d2b82985603890b33d352f7e8`, concluded failure: backend failed **Check Linux lock drift**, windows-install failed **Check Windows lock drift**, frontend succeeded, container skipped. The preceding `0f83d70` run also failed; the earlier `7d7f26c` run succeeded. These runs do not verify the new local commit. D9.2's local evidence remains historical; its remote gate is now observed failing.
+- Diagnosis without changing tracked dependencies: copied the lock script, pyproject and locks into ignored `.tmp/d93-lock-review`; ran `.tmp/d92-windows/Scripts/python.exe .tmp/d93-lock-review/scripts/lock_dependencies.py --check` using pip-tools 7.7.0/pip 26.3.1. Restricted run failed resolution/temporary-directory access; permission-approved rerun exited 0, Windows runtime/dev lock bytes unchanged. Remote root cause is not established; no pins or checks were weakened.
+- Public CI log download HEAD returned HTTP 403. Next required input: authenticated access to the two failed lock-check logs (or their relevant failure/diff text). Also pending are Render/Neon signed-in Free-plan/settings review and separate explicit authorization for push, hosted schema/configuration saves and exact passing-commit deployment. Do not deploy the failed historical CI revision. D9.3 remains IN_PROGRESS; D9.4 has not started.

@@ -4,6 +4,13 @@ Status: IN_PROGRESS; hosted configuration and deployment are not yet verified.
 Prepared 2026-12-18. D9.2 is committed as `0f83d70` on local `main`.
 This procedure updates the existing service; it does not create a new paid resource.
 
+2026-12-21 review: the current reviewed source commit is `decb19b`. Latest observed
+remote CI for `9ce5c4d` failed both platform lock checks; do not deploy that failed
+revision. Inspect authenticated CI logs and resolve the failure before proceeding
+to a passing exact-commit deployment. Public CI log access returned HTTP 403.
+Current health/readiness probes failed; historical HTTP 200 observations below
+are not current availability evidence. No push or deployment occurred in this review.
+
 1. Sign into the existing Render and Neon accounts. Confirm the service compute
    plan and Neon project are Free. Do not enable billing or select an upgrade.
    Render inspection currently redirects to its sign-in page, so account-specific
