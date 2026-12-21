@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.llm.errors import PlannerOutputError
+from app.llm.errors import PlannerError, PlannerOutputError
 from app.llm.groq import MODEL_ID, PROMPT_VERSION, GroqPlanner
 from app.schemas.planning import NormalizedRequest
 
@@ -21,6 +21,55 @@ class FakeCompletions:
             choices=[SimpleNamespace(message=SimpleNamespace(content=self.content))],
             usage=SimpleNamespace(prompt_tokens=24, completion_tokens=32),
         )
+
+
+@pytest.mark.parametrize(
+    "status, code",
+    [
+        (400, "planner_provider_request_rejected"),
+        (401, "planner_provider_authentication_failed"),
+        (403, "planner_provider_authentication_failed"),
+        (429, "planner_provider_rate_limited"),
+        (503, "planner_unavailable"),
+    ],
+)
+def test_provider_errors_have_safe_actionable_categories(status: int, code: str) -> None:
+    from groq import APIStatusError
+    from httpx import Request, Response
+
+    class Rejected:
+        async def create(self, **kwargs: object) -> None:
+            raise APIStatusError(
+                "private@example.test secret-key",
+                response=Response(status, request=Request("POST", "https://example.test")),
+                body={"secret": "private"},
+            )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=Rejected()))
+    with pytest.raises(PlannerError) as failure:
+        asyncio.run(GroqPlanner(client).plan(synthetic_request()))
+    assert failure.value.code == code
+    assert "secret" not in str(failure.value) and "private@example.test" not in str(failure.value)
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_provider_connection_and_timeout_are_distinct(timeout: bool) -> None:
+    from groq import APIConnectionError, APITimeoutError
+    from httpx import Request
+
+    class Disconnected:
+        async def create(self, **kwargs: object) -> None:
+            request = Request("POST", "https://example.test")
+            raise (
+                APITimeoutError(request=request) if timeout else APIConnectionError(request=request)
+            )
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=Disconnected()))
+    with pytest.raises(PlannerError) as failure:
+        asyncio.run(GroqPlanner(client).plan(synthetic_request()))
+    assert failure.value.code == (
+        "planner_provider_timeout" if timeout else "planner_provider_connection_failed"
+    )
 
 
 def synthetic_request() -> NormalizedRequest:

@@ -11,6 +11,26 @@ class PlannerUnavailableError(PlannerError):
     code = "planner_unavailable"
 
 
+class PlannerRateLimitError(PlannerUnavailableError):
+    code = "planner_provider_rate_limited"
+
+
+class PlannerAuthenticationError(PlannerUnavailableError):
+    code = "planner_provider_authentication_failed"
+
+
+class PlannerRequestError(PlannerUnavailableError):
+    code = "planner_provider_request_rejected"
+
+
+class PlannerConnectionError(PlannerUnavailableError):
+    code = "planner_provider_connection_failed"
+
+
+class PlannerTimeoutError(PlannerUnavailableError):
+    code = "planner_provider_timeout"
+
+
 class PlannerOutputError(PlannerError):
     code = "planner_invalid_output"
 

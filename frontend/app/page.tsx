@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
 import { PlanReview } from "../components/plan-review";
+import { CustomerIntake } from "../components/customer-intake";
+import { planningFailure } from "../lib/workflow";
 import { api, ApiError } from "../lib/api";
 import type {
   AuditEvent,
@@ -11,6 +13,7 @@ import type {
   RunReport,
   RunSummary,
   SessionInfo,
+  CustomerIntake as Intake,
 } from "../lib/types";
 
 type FixtureId = "acme_onboarding" | "northstar_onboarding";
@@ -90,6 +93,7 @@ export default function HomePage() {
   const [csrfToken, setCsrfToken] = useState("");
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [activePlan, setActivePlan] = useState<PlanPreview | null>(null);
+  const [readOnlyPlan, setReadOnlyPlan] = useState(false);
   const [activeReport, setActiveReport] = useState<RunReport | null>(null);
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [correctionFixtureId, setCorrectionFixtureId] = useState<FixtureId>(
@@ -103,6 +107,14 @@ export default function HomePage() {
   const [notice, setNotice] = useState("");
   const [fixtureId, setFixtureId] = useState<FixtureId>("acme_onboarding");
   const [consentConfirmed, setConsentConfirmed] = useState(false);
+  const [intake, setIntake] = useState<Intake>({
+    company_name: "",
+    contact_name: "",
+    contact_email: "",
+    request_text: "",
+    consent_confirmed: false,
+    synthetic_confirmed: false,
+  });
   const [correctionTarget, setCorrectionTarget] = useState<{
     sessionId: string;
     runId: string;
@@ -126,10 +138,7 @@ export default function HomePage() {
       const requestedRun = new URLSearchParams(window.location.search).get(
         "run",
       );
-      if (
-        requestedRun &&
-        history.items.some((run) => run.run_id === requestedRun)
-      ) {
+      if (requestedRun) {
         const [report, audit] = await Promise.all([
           api.runReport(requestedRun),
           api.runAudit(requestedRun),
@@ -254,6 +263,14 @@ export default function HomePage() {
       setConsentConfirmed(false);
       setCorrectionConsent(false);
       setPassword("");
+      setIntake({
+        company_name: "",
+        contact_name: "",
+        contact_email: "",
+        request_text: "",
+        consent_confirmed: false,
+        synthetic_confirmed: false,
+      });
       const current = await api.currentSession();
       setSession(current);
       setCsrfToken(current.csrf_token);
@@ -274,6 +291,14 @@ export default function HomePage() {
     setError("");
     try {
       await api.logout(csrfToken);
+      setIntake({
+        company_name: "",
+        contact_name: "",
+        contact_email: "",
+        request_text: "",
+        consent_confirmed: false,
+        synthetic_confirmed: false,
+      });
       setSession(null);
       setCsrfToken("");
       setRuns([]);
@@ -300,6 +325,11 @@ export default function HomePage() {
       const created = correctingRun
         ? await api.replanFixture(correctingRun, fixtureId, csrfToken)
         : await api.createReplayRun(fixtureId, csrfToken);
+      if (created.status === "WAITING_APPROVAL") {
+        setActivePlan(await api.previewPlan(created.run_id));
+        setReadOnlyPlan(false);
+        setApprovalCommitted(false);
+      }
       setNotice(
         created.status === "WAITING_APPROVAL"
           ? `Plan version ${created.plan_version} is ready for review. Stay signed in while a separate approver reviews this request.`
@@ -319,13 +349,14 @@ export default function HomePage() {
     }
   }
 
-  async function reviewPlan(runId: string) {
+  async function reviewPlan(runId: string, readOnly = false) {
     setBusy(true);
     setError("");
     setNotice("");
     try {
       const plan = await api.previewPlan(runId);
       setActivePlan(plan);
+      setReadOnlyPlan(readOnly);
       setApprovalCommitted(false);
       setCorrectionFixtureId(
         plan.normalized_request.company_name === "Acme Ltd"
@@ -333,6 +364,54 @@ export default function HomePage() {
           : "acme_onboarding",
       );
       setCorrectionConsent(false);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitCustomer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (
+      !session?.can_use_live ||
+      !session.can_create_runs ||
+      !intake.synthetic_confirmed ||
+      !intake.consent_confirmed
+    )
+      return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api.submitCustomer(intake, csrfToken, correctingRun);
+      setRuns((await api.listRuns()).items);
+      if (result.status === "WAITING_APPROVAL") {
+        setActivePlan(await api.previewPlan(result.run_id));
+        setReadOnlyPlan(false);
+        setApprovalCommitted(false);
+        setNotice(
+          "Your customer plan is ready. Keep this operator session signed in and use a separate browser profile for the approver.",
+        );
+        setCorrectionTarget(null);
+      } else {
+        setActivePlan(null);
+        setCorrectionTarget({
+          sessionId: session.session_id,
+          runId: result.run_id,
+        });
+        setNotice(
+          result.status === "NEEDS_INPUT"
+            ? `Please complete or clarify: ${result.missing_fields.join(", ").replaceAll("_", " ")}.`
+            : planningFailure(result.failure_code),
+        );
+        await loadReport(result.run_id);
+      }
+      setIntake({
+        ...intake,
+        consent_confirmed: false,
+        synthetic_confirmed: false,
+      });
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -418,6 +497,7 @@ export default function HomePage() {
           activePlan.plan_hash,
           csrfToken,
         );
+        await loadReport(activePlan.run_id);
         setNotice(
           execution.status === "COMPLETED"
             ? `Approval verified. Run completed with ${execution.receipt_count} execution receipts.`
@@ -506,6 +586,37 @@ export default function HomePage() {
             <span className="topbar-note">Synthetic data workspace</span>
           )}
         </header>
+
+        <section className="panel" aria-labelledby="workflow-guide-title">
+          <h2 id="workflow-guide-title">How onboarding works</h2>
+          <ol>
+            <li>
+              <strong>Operator enters a request.</strong> Replay selects a fixed
+              fictional customer. An enabled private live session accepts your
+              own synthetic details.
+            </li>
+            <li>
+              <strong>Review the proposal.</strong> Check the customer details
+              and welcome-email subject/body. A plan alone creates no business
+              records.
+            </li>
+            <li>
+              <strong>A separate person approves.</strong> Keep the operator
+              signed in. Use another browser profile or an incognito window for
+              the approver; signing out the operator prevents execution.
+            </li>
+            <li>
+              <strong>Inspect the result.</strong> After exact-plan approval,
+              sandbox tools create the records and save a draft. The report
+              verifies what actually happened.
+            </li>
+          </ol>
+          <p>
+            <strong>Email delivery is disabled.</strong> A welcome-email draft
+            is saved for review. This project never sends emails or connects to
+            a real CRM.
+          </p>
+        </section>
 
         <section className="intro">
           <div>
@@ -621,7 +732,9 @@ export default function HomePage() {
                         ? "Review operator plans"
                         : correctingRun
                           ? "Correct this request"
-                          : "Create a sample plan"}
+                          : session.mode === "live"
+                            ? "Enter customer details"
+                            : "Create a sample plan"}
                     </h2>
                   </div>
                 </div>
@@ -630,7 +743,7 @@ export default function HomePage() {
                     ? "Open a request marked Waiting for approval to inspect its proposed actions and version."
                     : session.mode === "replay"
                       ? "Choose a fictional customer to prepare a plan from a saved example."
-                      : "Sample requests are available in replay sessions."}
+                      : "Enter fictional customer details for private live planning."}
                 </p>
 
                 {session.can_create_runs && session.mode === "replay" ? (
@@ -713,6 +826,14 @@ export default function HomePage() {
                       customer, business record, or email draft.
                     </p>
                   </form>
+                ) : session.can_create_runs && session.can_use_live ? (
+                  <CustomerIntake
+                    value={intake}
+                    busy={busy}
+                    correcting={Boolean(correctingRun)}
+                    onChange={setIntake}
+                    onSubmit={(event) => void submitCustomer(event)}
+                  />
                 ) : session.can_approve ? (
                   <a className="button button-secondary" href="#run-history">
                     View operator requests
@@ -756,11 +877,13 @@ export default function HomePage() {
                     <dd>{session.can_approve ? "Allowed" : "Not allowed"}</dd>
                   </div>
                   <div>
-                    <dt>Live AI calls</dt>
+                    <dt>Live AI planning</dt>
                     <dd>
                       {session.can_use_live
                         ? "Enabled for this session"
-                        : "Unavailable"}
+                        : session.mode === "replay"
+                          ? "Off — replay uses saved plans"
+                          : "Switched off by the server"}
                     </dd>
                   </div>
                 </dl>
@@ -795,7 +918,9 @@ export default function HomePage() {
                     {session.can_approve
                       ? "Requests appear here when an employee submits a plan from an operator account."
                       : session.can_create_runs
-                        ? "Choose an example customer above to begin."
+                        ? session.mode === "live"
+                          ? "Enter fictional customer details above to begin."
+                          : "Choose an example customer above to begin."
                         : "This session has no requests to display."}
                   </span>
                 </div>
@@ -818,7 +943,13 @@ export default function HomePage() {
                               setActivePlan(null);
                               setActiveReport(null);
                               window.history.replaceState(null, "", "/");
-                              document.getElementById("fixture")?.focus();
+                              document
+                                .getElementById(
+                                  session.mode === "live"
+                                    ? "company-name"
+                                    : "fixture",
+                                )
+                                ?.focus();
                             }
                           : undefined
                       }
@@ -828,25 +959,55 @@ export default function HomePage() {
                 </div>
               )}
               {activePlan && session && (
-                <PlanReview
-                  plan={activePlan}
-                  session={session}
-                  busy={busy}
-                  approvalCommitted={approvalCommitted}
-                  correctionFixtureId={correctionFixtureId}
-                  correctionConsent={correctionConsent}
-                  onCorrectionFixtureChange={(value) => {
-                    setCorrectionFixtureId(value);
-                    setCorrectionConsent(false);
-                  }}
-                  onCorrectionConsentChange={setCorrectionConsent}
-                  onReplan={() => void replanSelectedRun()}
-                  onDecision={(decision) => void decidePlan(decision)}
-                  onClose={() => {
-                    setActivePlan(null);
-                    setApprovalCommitted(false);
-                  }}
-                />
+                <>
+                  {!readOnlyPlan &&
+                    activePlan.mode === "live" &&
+                    session.role === "operator" && (
+                      <button
+                        className="button button-secondary"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setIntake({
+                            ...activePlan.normalized_request,
+                            request_text: "",
+                            consent_confirmed: false,
+                            synthetic_confirmed: false,
+                          });
+                          setCorrectionTarget({
+                            sessionId: session.session_id,
+                            runId: activePlan.run_id,
+                          });
+                          setActivePlan(null);
+                          document
+                            .getElementById("request-panel")
+                            ?.scrollIntoView();
+                        }}
+                      >
+                        Edit customer details and make a new plan
+                      </button>
+                    )}
+                  <PlanReview
+                    readOnly={readOnlyPlan}
+                    plan={activePlan}
+                    session={session}
+                    busy={busy}
+                    approvalCommitted={approvalCommitted}
+                    correctionFixtureId={correctionFixtureId}
+                    correctionConsent={correctionConsent}
+                    onCorrectionFixtureChange={(value) => {
+                      setCorrectionFixtureId(value);
+                      setCorrectionConsent(false);
+                    }}
+                    onCorrectionConsentChange={setCorrectionConsent}
+                    onReplan={() => void replanSelectedRun()}
+                    onDecision={(decision) => void decidePlan(decision)}
+                    onClose={() => {
+                      setActivePlan(null);
+                      setApprovalCommitted(false);
+                    }}
+                  />
+                </>
               )}
               {activeReport && session && (
                 <section className="report-panel" aria-live="polite">
@@ -891,6 +1052,29 @@ export default function HomePage() {
                       ? ` · ${activeReport.failure_code}`
                       : ""}
                   </p>
+                  <p>
+                    <strong>Draft only — delivery disabled.</strong> Zero emails
+                    sent is the expected result, including after successful
+                    onboarding.
+                  </p>
+                  {activeReport.failure_code && (
+                    <p role="status">
+                      {planningFailure(activeReport.failure_code)}
+                    </p>
+                  )}
+                  {activeReport.plan_version !== null &&
+                    activeReport.verification_passed && (
+                      <button
+                        type="button"
+                        className="button button-secondary"
+                        disabled={busy}
+                        onClick={() =>
+                          void reviewPlan(activeReport.run_id, true)
+                        }
+                      >
+                        View approved plan and email draft
+                      </button>
+                    )}
                   <ol className="step-timeline">
                     {activeReport.steps.map((step) => (
                       <li key={step.step_id}>

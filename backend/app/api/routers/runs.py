@@ -26,6 +26,8 @@ from app.api.schemas.reports import (
     StepProgressReport,
 )
 from app.api.schemas.runs import (
+    LiveRunRequest,
+    LiveRunResponse,
     ReplayRunCreateRequest,
     ReplayRunCreateResponse,
     ReplayRunReplanRequest,
@@ -49,6 +51,7 @@ from app.services.runs import (
     SessionUnavailableError,
     active_owner_session,
     create_fixture_replay_run,
+    plan_private_intake,
     replan_fixture_run,
     resume_approved_run,
 )
@@ -148,6 +151,77 @@ async def create_replay_run(
         plan_version=result.get("plan_version"),
         failure_code=result.get("failure_code"),
     )
+
+
+async def _private_intake_response(
+    payload: LiveRunRequest,
+    request: Request,
+    auth: CurrentAuth,
+    db: DbSession,
+    run_id: UUID | None = None,
+) -> LiveRunResponse:
+    require_csrf(request, auth)
+    settings = get_settings()
+    if (
+        auth.role != "operator"
+        or auth.user is None
+        or auth.session.mode != "live"
+        or settings.llm_mode != "live"
+        or not settings.llm_live_enabled
+        or not settings.groq_api_key
+    ):
+        raise ApiError(
+            403,
+            "private_live_required",
+            "Custom intake requires an enabled private live operator session.",
+        )
+    if not settings.database_url:
+        raise ApiError(503, "database_unavailable", "Run storage is unavailable.")
+    from app.schemas.planning import OnboardingInput
+
+    try:
+        run, result = await plan_private_intake(
+            db,
+            session_id=auth.session.id,
+            scope_id=auth.session.scope_id,
+            onboarding_input=OnboardingInput.model_validate(
+                payload.model_dump(exclude={"synthetic_confirmed"})
+            ),
+            database_url=settings.database_url,
+            run_id=run_id,
+        )
+    except (RunUnavailableError, SessionUnavailableError) as error:
+        raise ApiError(404, "run_unavailable", "The run is unavailable.") from error
+    except RunStateConflictError as error:
+        raise ApiError(409, "run_planning_conflict", str(error)) from error
+    return LiveRunResponse(
+        run_id=run.id,
+        status=result["status"],
+        plan_version=result.get("plan_version"),
+        failure_code=result.get("failure_code"),
+        missing_fields=result.get("missing_fields", []),
+    )
+
+
+@router.post("/live", response_model=LiveRunResponse, status_code=201)
+async def create_private_run(
+    payload: LiveRunRequest,
+    request: Request,
+    auth: CurrentAuth,
+    db: DbSession,
+) -> LiveRunResponse:
+    return await _private_intake_response(payload, request, auth, db)
+
+
+@router.post("/{run_id}/live-replan", response_model=LiveRunResponse)
+async def replan_private_run(
+    run_id: UUID,
+    payload: LiveRunRequest,
+    request: Request,
+    auth: CurrentAuth,
+    db: DbSession,
+) -> LiveRunResponse:
+    return await _private_intake_response(payload, request, auth, db, run_id)
 
 
 @router.post("/{run_id}/replan", response_model=ReplayRunReplanResponse)

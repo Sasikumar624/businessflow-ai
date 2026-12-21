@@ -1,4 +1,6 @@
 import type {
+  CustomerIntake,
+  LiveRunResponse,
   AuthResponse,
   ApiErrorEnvelope,
   ApprovalDecisionResponse,
@@ -162,6 +164,19 @@ function isReplayRun(value: unknown): value is ReplayRunCreateResponse {
   );
 }
 
+function isLiveRun(value: unknown): value is LiveRunResponse {
+  return (
+    isRecord(value) &&
+    typeof value.run_id === "string" &&
+    isRunStatus(value.status) &&
+    value.mode === "live" &&
+    (typeof value.plan_version === "number" || value.plan_version === null) &&
+    (typeof value.failure_code === "string" || value.failure_code === null) &&
+    Array.isArray(value.missing_fields) &&
+    value.missing_fields.every((field) => typeof field === "string")
+  );
+}
+
 function isPlanStep(value: unknown): boolean {
   if (!isRecord(value) || !isRecord(value.arguments)) return false;
   if (value.tool === "create_customer") {
@@ -310,6 +325,24 @@ async function requestJson<T>(
 }
 
 export const api = {
+  submitCustomer: (intake: CustomerIntake, csrfToken: string, runId?: string) =>
+    requestJson(
+      runId
+        ? `/api/v1/runs/${encodeURIComponent(runId)}/live-replan`
+        : "/api/v1/runs/live",
+      isLiveRun,
+      {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrfToken },
+        body: JSON.stringify({
+          ...intake,
+          company_name: intake.company_name.trim() || null,
+          contact_name: intake.contact_name.trim() || null,
+          contact_email: intake.contact_email.trim() || null,
+          request_text: intake.request_text.trim() || null,
+        }),
+      },
+    ),
   currentSession: () => requestJson("/api/v1/auth/me", isSessionInfo),
   createDemoSession: () =>
     requestJson("/api/v1/auth/demo", isAuthResponse, { method: "POST" }),

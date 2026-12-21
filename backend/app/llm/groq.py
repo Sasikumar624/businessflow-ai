@@ -4,10 +4,19 @@ import json
 import time
 from typing import Any, cast
 
+from groq import APIConnectionError, APIStatusError, APITimeoutError
 from pydantic import ValidationError
 
 from app.llm.base import ProviderResult
-from app.llm.errors import PlannerOutputError, PlannerUnavailableError
+from app.llm.errors import (
+    PlannerAuthenticationError,
+    PlannerConnectionError,
+    PlannerOutputError,
+    PlannerRateLimitError,
+    PlannerRequestError,
+    PlannerTimeoutError,
+    PlannerUnavailableError,
+)
 from app.schemas.planning import NormalizedRequest, ProposedPlan
 
 PROMPT_VERSION = "planner_v1"
@@ -63,11 +72,32 @@ class GroqPlanner:
                 max_completion_tokens=MAX_COMPLETION_TOKENS,
                 reasoning_effort="low",
             )
+        except APITimeoutError as error:
+            raise PlannerTimeoutError("The private planner timed out") from error
+        except APIConnectionError as error:
+            raise PlannerConnectionError(
+                "The private planner could not reach the provider"
+            ) from error
+        except APIStatusError as error:
+            if error.status_code in {401, 403}:
+                raise PlannerAuthenticationError(
+                    "The server provider credentials were rejected"
+                ) from error
+            if error.status_code == 429:
+                raise PlannerRateLimitError(
+                    "The provider rate-limited the planning request"
+                ) from error
+            if 400 <= error.status_code < 500:
+                raise PlannerRequestError("The provider rejected the planning request") from error
+            raise PlannerUnavailableError("The provider service is unavailable") from error
         except Exception as error:
             # SDK error text may contain request details; expose only a stable code.
             raise PlannerUnavailableError("The configured planner request failed") from error
 
-        content = response.choices[0].message.content
+        try:
+            content = response.choices[0].message.content
+        except (AttributeError, IndexError, TypeError) as error:
+            raise PlannerOutputError("The planner returned no structured choice") from error
         if not content:
             raise PlannerOutputError("The planner returned no structured content")
         try:

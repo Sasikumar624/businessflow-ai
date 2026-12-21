@@ -102,3 +102,31 @@ returned 200 for readiness and root. That is not proof of the new commit being l
 
 The owner requested step-by-step instructions; D9.3 remains IN_PROGRESS pending
 manual sign-in, exact-target review, CI and deployment authorization/verification.
+
+
+## Owner-requested workflow fixes; deployment still incomplete
+
+Added private synthetic customer intake/correction, clearer replay and approval
+instructions, automatic plan/report opening, saved draft access, and sanitized
+provider failure categories. See [user-guide.md](../user-guide.md) and the D9.3
+sprint audit entry. No email delivery was added; independent exact-plan approval
+remains required before sandbox business effects.
+
+The full Windows backend suite passed 112 tests in 53.48 seconds (one existing
+telemetry warning). Backend lint/format/types and frontend lint/types/format/export
+passed. The hosted page was observed in replay as an approver; local browser
+preview navigation was denied, so rendered-form acceptance remains open. No new
+live calls, hosted configuration changes, deployment, push, billing or commit.
+D9.3 and the release remain IN_PROGRESS.
+
+## Review and local commit preparation — 2026-12-21
+
+Reviewed the pending synthetic-intake and workflow changes at the owner's request;
+no critical defect found. Backend Ruff check/format and mypy passed (86 formatted
+files; 54 typed source files). Frontend lint, formatting, types and static export
+passed. The full isolated PostgreSQL/MCP suite passed 112 tests in 49.28 seconds
+after permission was granted for subprocesses and temporary files. The initial
+sandbox run failed on those restrictions; it was not counted as a pass. The
+frontend build similarly required a permitted rerun after worker `spawn EPERM`.
+The existing telemetry deprecation warning remains. No live inference occurred.
+See the dated sprint entry for exact commands and remaining D9.3 gates.

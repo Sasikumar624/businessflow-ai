@@ -47,6 +47,7 @@ body {
 
 button,
 input,
+textarea,
 select {
   font: inherit;
 }
@@ -60,6 +61,7 @@ input[type="checkbox"] {
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
 select:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 3px;
@@ -287,6 +289,7 @@ button:disabled {
 
 .stack-form input:not([type="checkbox"]),
 .stack-form select,
+.stack-form textarea,
 .plan-correction select {
   width: 100%;
   min-height: 50px;

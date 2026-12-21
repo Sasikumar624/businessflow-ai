@@ -162,7 +162,15 @@ async def current_session(auth: CurrentAuth, response: Response) -> MeResponse:
         is_demo=is_demo,
         simulated_approval=is_demo,
         csrf_token=csrf_token_for_session(auth.raw_token),
-        can_create_runs=auth.role in {"operator", "demo"} and auth.session.mode == "replay",
+        can_create_runs=(
+            (auth.role in {"operator", "demo"} and auth.session.mode == "replay")
+            or (
+                auth.role == "operator"
+                and auth.session.mode == "live"
+                and get_settings().llm_mode == "live"
+                and get_settings().llm_live_enabled
+            )
+        ),
         can_approve=auth.role == "approver",
         can_use_live=(
             auth.role in {"operator", "approver"}

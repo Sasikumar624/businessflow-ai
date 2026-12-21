@@ -12,6 +12,7 @@ const fixtures: { id: FixtureId; company: string; contact: string }[] = [
 ];
 
 interface PlanReviewProps {
+  readOnly?: boolean;
   plan: PlanPreview;
   session: SessionInfo;
   busy: boolean;
@@ -32,6 +33,7 @@ const stepTitles: Record<PlanStep["tool"], string> = {
 };
 
 export function PlanReview({
+  readOnly = false,
   plan,
   session,
   busy,
@@ -45,6 +47,7 @@ export function PlanReview({
   onClose,
 }: PlanReviewProps) {
   const canCorrect =
+    !readOnly &&
     session.can_create_runs &&
     session.mode === "replay" &&
     (session.role === "operator" || session.is_demo);
@@ -54,7 +57,9 @@ export function PlanReview({
       <div className="plan-review-heading">
         <div>
           <div className="panel-kicker">EXACT PLAN PREVIEW</div>
-          <h3 id="plan-review-title">Review this plan</h3>
+          <h3 id="plan-review-title">
+            {readOnly ? "Saved plan and draft text" : "Review this plan"}
+          </h3>
         </div>
         <button className="text-button" type="button" onClick={onClose}>
           Close
@@ -157,7 +162,12 @@ export function PlanReview({
         </div>
       )}
 
-      {session.can_approve ? (
+      {readOnly ? (
+        <p>
+          This is a read-only view of the saved proposal. Email text is a draft;
+          delivery is disabled.
+        </p>
+      ) : session.can_approve ? (
         <div className="decision-actions">
           <p>
             {plan.owner_session_active

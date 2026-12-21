@@ -21,7 +21,7 @@ from app.llm.base import ProviderResult
 from app.llm.errors import PlannerSemanticError
 from app.llm.replay import ReplayPlanner
 from app.schemas.planning import NormalizedRequest, OnboardingInput, ProposedPlan
-from app.services.planning import plan_replay
+from app.services.planning import plan_live, plan_replay
 from app.services.policy import validate_plan_semantics
 
 
@@ -168,6 +168,66 @@ async def replan_fixture_run(
             onboarding_input=onboarding_input,
             graph=graph,
         )
+
+
+async def plan_private_intake(
+    session: AsyncSession,
+    *,
+    session_id: UUID,
+    scope_id: UUID,
+    onboarding_input: OnboardingInput,
+    database_url: str,
+    run_id: UUID | None = None,
+) -> tuple[Run, AgentState]:
+    """Plan private synthetic intake without approval or business effects."""
+    owner = await active_owner_session(session, session_id=session_id)
+    if (
+        owner is None
+        or owner.role != "operator"
+        or owner.mode != "live"
+        or owner.scope_id != scope_id
+    ):
+        raise RunUnavailableError("The private operator session is unavailable")
+
+    async def duplicate_lookup(lookup_scope_id: UUID, email: str) -> bool:
+        return (
+            await session.scalar(
+                select(Customer.id).where(
+                    Customer.scope_id == lookup_scope_id, Customer.contact_email == email
+                )
+            )
+            is not None
+        )
+
+    async def planner(normalized: NormalizedRequest) -> ProviderResult:
+        if not normalized.contact_email.endswith(".test"):
+            raise PlannerSemanticError("Synthetic customer emails must end in .test")
+        return await plan_live(normalized, session_id=owner.id, db=session)
+
+    async with open_postgres_checkpointer(database_url) as checkpointer:
+        await checkpointer.aget_tuple(checkpoint_config(UUID(int=0)))
+        graph = build_planning_graph(
+            expected_scope_id=owner.scope_id,
+            expected_mode="live",
+            duplicate_email_lookup=duplicate_lookup,
+            planner=planner,
+            checkpointer=checkpointer,
+        )
+        run = (
+            await create_queued_run(session, session_id=owner.id)
+            if run_id is None
+            else await read_scoped_run(session, session_id=owner.id, run_id=run_id)
+        )
+        if run is None or run.mode != "live":
+            raise RunUnavailableError("The run is unavailable")
+        result = await plan_or_replan_run(
+            session,
+            session_id=owner.id,
+            run_id=run.id,
+            onboarding_input=onboarding_input,
+            graph=graph,
+        )
+        return run, result
 
 
 async def read_scoped_run(session: AsyncSession, *, session_id: UUID, run_id: UUID) -> Run | None:

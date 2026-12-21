@@ -98,6 +98,24 @@ export interface ReplayRunCreateResponse {
   failure_code: string | null;
 }
 
+export interface CustomerIntake {
+  company_name: string;
+  contact_name: string;
+  contact_email: string;
+  request_text: string;
+  consent_confirmed: boolean;
+  synthetic_confirmed: boolean;
+}
+
+export interface LiveRunResponse {
+  run_id: string;
+  status: RunStatus;
+  mode: "live";
+  plan_version: number | null;
+  failure_code: string | null;
+  missing_fields: string[];
+}
+
 export interface PlanPreview {
   owner_session_active: boolean;
   run_id: string;

@@ -7,6 +7,22 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from app.agent.state import AgentRunStatus
+from app.schemas.planning import OnboardingInput
+
+
+class LiveRunRequest(OnboardingInput):
+    """Private synthetic intake; consent is still independently assessed by policy."""
+
+    synthetic_confirmed: Literal[True]
+
+
+class LiveRunResponse(BaseModel):
+    run_id: UUID
+    status: AgentRunStatus
+    mode: Literal["live"] = "live"
+    plan_version: int | None
+    failure_code: str | None
+    missing_fields: list[str]
 
 
 class ReplayRunCreateRequest(BaseModel):
