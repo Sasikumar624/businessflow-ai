@@ -9,6 +9,37 @@ not explain or clear the remote failures. The new workflow source commit `decb19
 has not been pushed by this task. A passing exact-commit run is required before
 release. Day 9 remains incomplete.
 
+## Lock drift correction — 2026-12-21
+
+Local reproduction identified two byte-level problems. The Linux runtime lock
+contained an extra blank first line; pip-compile removed it and the strict drift
+check failed. Windows locks checked out with CRLF also failed because regeneration
+writes LF. Their normalized contents and package pins were identical.
+
+Removed the Linux lock's initial blank line and added `.gitattributes` requiring
+`backend/requirements*.lock.txt` to use LF on checkout. The resolver script and
+strict byte comparison remain unchanged; no package pins were updated.
+
+Actual verification after the correction:
+
+- Native Python 3.12/pip-tools 7.7.0 Windows `python scripts/lock_dependencies.py
+  --check` exited 0; runtime and development locks unchanged.
+- Existing Linux verification image `businessflow-ai:d92-ci` copied only dependency
+  declarations/locks into a disposable workspace, installed editable with
+  `--no-deps --no-build-isolation`, then ran the same check. Both steps exited 0;
+  Linux runtime/development locks unchanged. Before the fix this reproduction
+  exited 1 and its unified diff showed only the Linux lock's blank first line.
+- A disposable Git index with `core.autocrlf=true` checked out all four lockfiles
+  byte-for-byte equal to the LF source. A separate pre-fix CRLF scratch-copy check
+  exited 1 for both Windows lockfiles; only newline bytes changed.
+- `git diff --check` passed. Application code and dependency versions did not
+  change, so the earlier 112-test application result is historical evidence,
+  not a newly rerun suite. No database, live inference or deployment was involved.
+
+The exact Windows hosted failure still needs its detailed log for confirmation;
+CRLF is a reproduced failure mode, not an observed runner configuration. A new
+passing exact-commit remote CI run is still required before deployment.
+
 ## Dependency workflow
 
 `backend/pyproject.toml` is the dependency declaration. The build backend is pinned

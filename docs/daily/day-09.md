@@ -140,3 +140,11 @@ failure cause remains unverified. CI log download requires authenticated access
 on the permitted rerun. No new passing CI, healthy host or deployed SHA is claimed.
 The next step is authenticated CI-log inspection and hosted account verification;
 push/deploy/configuration changes still require explicit owner authorization.
+
+The subsequent lock-drift investigation reproduced Linux's extra initial blank
+line and Windows CRLF-to-LF drift. Removed the blank line and added a scoped Git LF
+checkout rule for the four locks. Native Windows and disposable Linux lock checks
+then passed unchanged. A fresh disposable Git checkout with Windows autocrlf
+enabled preserved LF bytes for all four files. Package pins and strict drift
+checks were preserved. See [ci.md](../ci.md) for the actual reproduction details;
+remote rerun and the exact Windows hosted failure log remain outstanding.

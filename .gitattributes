@@ -1,0 +1,2 @@
+# Lock drift checks compare pip-compile's LF output byte for byte on both platforms.
+backend/requirements*.lock.txt text eol=lf
