@@ -16,11 +16,12 @@ from app.agent.checkpoints import (
 )
 from app.agent.graph import build_planning_graph, canonical_plan_hash
 from app.agent.state import AgentState
-from app.db.models import Approval, Customer, Run, RunPlan, User, UserSession
+from app.db.models import Approval, Run, RunPlan, User, UserSession
 from app.llm.base import ProviderResult
 from app.llm.errors import PlannerSemanticError
 from app.llm.replay import ReplayPlanner
 from app.schemas.planning import NormalizedRequest, OnboardingInput, ProposedPlan
+from app.services.ownership import duplicate_customer, owned_run, record_owner
 from app.services.planning import plan_live, plan_replay
 from app.services.policy import validate_plan_semantics
 
@@ -81,14 +82,7 @@ async def create_fixture_replay_run(
     onboarding_input = OnboardingInput.model_validate(fixture_request.model_dump(mode="json"))
 
     async def duplicate_lookup(lookup_scope_id: UUID, email: str) -> bool:
-        return (
-            await session.scalar(
-                select(Customer.id).where(
-                    Customer.scope_id == lookup_scope_id,
-                    Customer.contact_email == email,
-                )
-            )
-        ) is not None
+        return await duplicate_customer(session, lookup_scope_id, email)
 
     async def planner(normalized: NormalizedRequest) -> ProviderResult:
         return plan_replay(normalized, fixture_id=fixture_id)
@@ -135,19 +129,20 @@ async def replan_fixture_run(
     ):
         raise RunUnavailableError("The run is unavailable")
 
+    current_session_id = owner.id
+    existing_run = await owned_run(session, owner.id, run_id)
+    if existing_run is None:
+        raise RunUnavailableError("The run is unavailable")
+    owner = await record_owner(session, existing_run.session_id)
+    if owner is None:
+        raise RunUnavailableError("The run is unavailable")
+
     replay_planner = ReplayPlanner()
     fixture_request = replay_planner.request_for_fixture(fixture_id=fixture_id)
     onboarding_input = OnboardingInput.model_validate(fixture_request.model_dump(mode="json"))
 
     async def duplicate_lookup(lookup_scope_id: UUID, email: str) -> bool:
-        return (
-            await session.scalar(
-                select(Customer.id).where(
-                    Customer.scope_id == lookup_scope_id,
-                    Customer.contact_email == email,
-                )
-            )
-        ) is not None
+        return await duplicate_customer(session, lookup_scope_id, email)
 
     async def planner(normalized: NormalizedRequest) -> ProviderResult:
         return plan_replay(normalized, fixture_id=fixture_id)
@@ -163,7 +158,7 @@ async def replan_fixture_run(
         )
         return await plan_or_replan_run(
             session,
-            session_id=owner.id,
+            session_id=current_session_id,
             run_id=run_id,
             onboarding_input=onboarding_input,
             graph=graph,
@@ -175,7 +170,7 @@ async def plan_private_intake(
     *,
     session_id: UUID,
     scope_id: UUID,
-    onboarding_input: OnboardingInput,
+    onboarding_input: OnboardingInput | NormalizedRequest,
     database_url: str,
     run_id: UUID | None = None,
 ) -> tuple[Run, AgentState]:
@@ -189,20 +184,22 @@ async def plan_private_intake(
     ):
         raise RunUnavailableError("The private operator session is unavailable")
 
+    current_session_id = owner.id
+    if run_id is not None:
+        existing_run = await owned_run(session, current_session_id, run_id)
+        if existing_run is None:
+            raise RunUnavailableError("The run is unavailable")
+        owner = await record_owner(session, existing_run.session_id)
+        if owner is None:
+            raise RunUnavailableError("The run is unavailable")
+
     async def duplicate_lookup(lookup_scope_id: UUID, email: str) -> bool:
-        return (
-            await session.scalar(
-                select(Customer.id).where(
-                    Customer.scope_id == lookup_scope_id, Customer.contact_email == email
-                )
-            )
-            is not None
-        )
+        return await duplicate_customer(session, lookup_scope_id, email)
 
     async def planner(normalized: NormalizedRequest) -> ProviderResult:
         if not normalized.contact_email.endswith(".test"):
             raise PlannerSemanticError("Synthetic customer emails must end in .test")
-        return await plan_live(normalized, session_id=owner.id, db=session)
+        return await plan_live(normalized, session_id=current_session_id, db=session)
 
     async with open_postgres_checkpointer(database_url) as checkpointer:
         await checkpointer.aget_tuple(checkpoint_config(UUID(int=0)))
@@ -216,13 +213,13 @@ async def plan_private_intake(
         run = (
             await create_queued_run(session, session_id=owner.id)
             if run_id is None
-            else await read_scoped_run(session, session_id=owner.id, run_id=run_id)
+            else await read_scoped_run(session, session_id=current_session_id, run_id=run_id)
         )
         if run is None or run.mode != "live":
             raise RunUnavailableError("The run is unavailable")
         result = await plan_or_replan_run(
             session,
-            session_id=owner.id,
+            session_id=current_session_id,
             run_id=run.id,
             onboarding_input=onboarding_input,
             graph=graph,
@@ -232,7 +229,7 @@ async def plan_private_intake(
 
 async def read_scoped_run(session: AsyncSession, *, session_id: UUID, run_id: UUID) -> Run | None:
     """Read a run only when its owning server session matches the trusted scope."""
-    return await session.scalar(select(Run).where(Run.id == run_id, Run.session_id == session_id))
+    return await owned_run(session, session_id, run_id)
 
 
 PlanningGraph = CompiledStateGraph[AgentState, None, AgentState, AgentState]
@@ -245,7 +242,7 @@ async def plan_or_replan_run(
     *,
     session_id: UUID,
     run_id: UUID,
-    onboarding_input: OnboardingInput,
+    onboarding_input: OnboardingInput | NormalizedRequest,
     graph: PlanningGraph,
 ) -> AgentState:
     """Authorize and lock a pre-execution run, create a new version, then plan it.
@@ -256,11 +253,42 @@ async def plan_or_replan_run(
     owner = await active_owner_session(session, session_id=session_id)
     if owner is None:
         raise RunUnavailableError("The run is unavailable")
-    run = await session.scalar(
-        select(Run).where(Run.id == run_id, Run.session_id == owner.id).with_for_update()
+    current_mode = owner.mode
+    accessible = await owned_run(session, owner.id, run_id)
+    run = (
+        await session.scalar(
+            select(Run)
+            .where(Run.id == accessible.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if accessible
+        else None
     )
+    if run is not None:
+        owner = await record_owner(session, run.session_id)
+    if owner is None:
+        raise RunUnavailableError("The run is unavailable")
     if run is None:
         raise RunUnavailableError("The run is unavailable")
+    if run.mode != current_mode:
+        raise RunStateConflictError("Sign in with the request mode before replanning")
+    if run.current_plan_version is not None:
+        prior_plan = await session.scalar(
+            select(RunPlan).where(
+                RunPlan.run_id == run.id, RunPlan.plan_version == run.current_plan_version
+            )
+        )
+        prior_is_change = (
+            prior_plan is not None and prior_plan.normalized_request.get("change") is not None
+        )
+        next_is_change = (
+            isinstance(onboarding_input, NormalizedRequest) and onboarding_input.change is not None
+        )
+        if prior_plan is not None and prior_is_change != next_is_change:
+            raise RunStateConflictError(
+                "A request cannot change between onboarding and customer updates"
+            )
     if run.status not in PLANNABLE_RUN_STATES or (
         run.status == "FAILED" and run.failure_stage not in REPLANNABLE_FAILURE_STAGES
     ):
@@ -295,7 +323,10 @@ async def plan_or_replan_run(
     result = await invoke_checkpointed_graph(graph, initial_state)
 
     current_run = await session.scalar(
-        select(Run).where(Run.id == run_id, Run.session_id == owner.id).with_for_update()
+        select(Run)
+        .where(Run.id == run_id, Run.session_id == owner.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if (
         current_run is None
@@ -360,7 +391,11 @@ async def read_run_checkpoint(
     owner = await active_owner_session(session, session_id=session_id)
     if owner is None:
         raise RunUnavailableError("The run is unavailable")
-    run = await session.scalar(select(Run).where(Run.id == run_id, Run.session_id == owner.id))
+    run = await owned_run(session, owner.id, run_id)
+    if run is not None:
+        owner = await record_owner(session, run.session_id)
+    if owner is None:
+        raise RunUnavailableError("The run is unavailable")
     if run is None:
         raise RunUnavailableError("The run is unavailable")
 
@@ -395,10 +430,15 @@ async def resume_approved_run(
     approver = await active_owner_session(session, session_id=session_id)
     if approver is None or approver.role != "approver" or approver.user_id != user_id:
         raise RunUnavailableError("The run is unavailable")
-    run = await session.scalar(select(Run).where(Run.id == run_id).with_for_update())
+    run = await session.scalar(
+        select(Run)
+        .where(Run.id == run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if run is None:
         raise RunUnavailableError("The run is unavailable")
-    owner = await active_owner_session(session, session_id=run.session_id)
+    owner = await record_owner(session, run.session_id)
     if owner is None or owner.role != "operator" or owner.user_id == user_id:
         raise RunUnavailableError("The run is unavailable")
     if run.status != "WAITING_APPROVAL" or run.current_plan_version != plan_version:
@@ -408,6 +448,7 @@ async def resume_approved_run(
         select(RunPlan)
         .where(RunPlan.run_id == run.id, RunPlan.plan_version == plan_version)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     approval = await session.scalar(
         select(Approval)
@@ -418,13 +459,13 @@ async def resume_approved_run(
             Approval.simulated.is_(False),
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if plan is None or approval is None or plan.plan_hash.hex() != plan_hash:
         raise RunStateConflictError("The approved plan is unavailable")
     if (
         approval.plan_hash != plan.plan_hash
         or approval.actor_user_id != user_id
-        or approval.actor_session_id != session_id
         or not await _active_approver(session, approval)
     ):
         raise RunUnavailableError("The run is unavailable")
@@ -493,12 +534,11 @@ async def _active_approver(session: AsyncSession, approval: Approval) -> bool:
             UserSession.id == approval.actor_session_id,
             UserSession.user_id == approval.actor_user_id,
             UserSession.role == "approver",
-            UserSession.revoked_at.is_(None),
-            UserSession.expires_at > datetime.now(UTC),
             User.role == "approver",
             User.is_active.is_(True),
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     return actor is not None
 

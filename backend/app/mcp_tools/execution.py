@@ -24,6 +24,7 @@ from app.db.models import (
     User,
     UserSession,
 )
+from app.db.workspace_models import OnboardingTask
 from app.llm.errors import PlannerSemanticError
 from app.mcp_tools.contracts import ToolInvocation, ToolReceiptResult
 from app.schemas.planning import (
@@ -33,10 +34,25 @@ from app.schemas.planning import (
     ProposedPlan,
     UpsertCrmArguments,
 )
+from app.schemas.workspace import ProfileChangeArguments, TaskChangeArguments
+from app.services.ownership import duplicate_customer, record_owner
 from app.services.policy import validate_plan_semantics
+from app.services.workspace_effects import apply_workspace_change, initialize_workspace
 
-ToolName = Literal["create_customer", "upsert_crm", "draft_welcome_email"]
-ToolArguments = CreateCustomerArguments | UpsertCrmArguments | DraftWelcomeEmailArguments
+ToolName = Literal[
+    "create_customer",
+    "upsert_crm",
+    "draft_welcome_email",
+    "update_customer_profile",
+    "apply_onboarding_task",
+]
+ToolArguments = (
+    CreateCustomerArguments
+    | UpsertCrmArguments
+    | DraftWelcomeEmailArguments
+    | ProfileChangeArguments
+    | TaskChangeArguments
+)
 
 
 class ToolExecutionDenied(Exception):
@@ -55,7 +71,12 @@ async def execute_approved_step(
     arguments: ToolArguments,
 ) -> ToolReceiptResult:
     """Validate authorization and arguments, then commit effect and receipt together."""
-    run = await session.scalar(select(Run).where(Run.id == invocation.run_id).with_for_update())
+    run = await session.scalar(
+        select(Run)
+        .where(Run.id == invocation.run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if (
         run is None
         or run.status != "EXECUTING"
@@ -63,7 +84,7 @@ async def execute_approved_step(
     ):
         raise ToolExecutionDenied("execution_not_authorized")
 
-    requester = await _active_principal(session, run.session_id)
+    requester = await record_owner(session, run.session_id, lock=True)
     if (
         requester is None
         or requester.role != "operator"
@@ -78,6 +99,7 @@ async def execute_approved_step(
             RunPlan.plan_version == invocation.plan_version,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     expected_hash = bytes.fromhex(invocation.plan_hash)
     if plan is None or plan.plan_hash != expected_hash or plan.mode != run.mode:
@@ -111,6 +133,7 @@ async def execute_approved_step(
             Approval.simulated.is_(False),
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if (
         approval is None
@@ -120,7 +143,10 @@ async def execute_approved_step(
         raise ToolExecutionDenied("execution_not_authorized")
 
     claim = await session.scalar(
-        select(ExecutionClaim).where(ExecutionClaim.run_id == invocation.run_id).with_for_update()
+        select(ExecutionClaim)
+        .where(ExecutionClaim.run_id == invocation.run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if (
         claim is None
@@ -151,6 +177,7 @@ async def execute_approved_step(
             ToolReceipt.step_id == step_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if existing is not None:
         if existing.arguments_hash != arguments_hash or existing.idempotency_key != idempotency_key:
@@ -160,7 +187,8 @@ async def execute_approved_step(
         return _receipt_result(existing)
 
     customer: Customer | None = None
-    if tool != "create_customer":
+    if tool in {"upsert_crm", "draft_welcome_email"}:
+        assert isinstance(arguments, (UpsertCrmArguments, DraftWelcomeEmailArguments))
         customer_receipt = await _prior_receipt(
             session, invocation, step_id="create_customer", record_table="customers"
         )
@@ -173,12 +201,28 @@ async def execute_approved_step(
         if customer is None or customer.contact_email != arguments.contact_email:
             raise ToolExecutionDenied("step_dependency_missing")
 
-    if tool == "draft_welcome_email":
+    if tool == "draft_welcome_email" and any(item.tool == "upsert_crm" for item in proposed.steps):
         await _prior_receipt(session, invocation, step_id="upsert_crm", record_table="crm_records")
 
     now = datetime.now(UTC)
-    if tool == "create_customer":
+    metadata: dict[str, object] = {}
+    if isinstance(arguments, (ProfileChangeArguments, TaskChangeArguments)):
+        try:
+            record_table, record_id, metadata = await apply_workspace_change(
+                session, invocation.scope_id, arguments
+            )
+        except ValueError as error:
+            raise ToolExecutionDenied("effect_conflict") from error
+    elif tool == "create_customer":
         assert isinstance(arguments, CreateCustomerArguments)
+        await session.scalar(
+            select(User.id)
+            .where(User.id == requester.user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if await duplicate_customer(session, invocation.scope_id, arguments.contact_email):
+            raise ToolExecutionDenied("duplicate_customer")
         customer_effect = Customer(
             scope_id=invocation.scope_id,
             company_name=arguments.company_name,
@@ -187,7 +231,15 @@ async def execute_approved_step(
         )
         session.add(customer_effect)
         await session.flush()
-        record_table: Literal["customers", "crm_records", "email_outbox"] = "customers"
+        initial_task_ids = await initialize_workspace(
+            session, customer_effect, normalized.workspace
+        )
+        if normalized.workspace:
+            metadata = {
+                "workspace": normalized.workspace.model_dump(mode="json"),
+                "initial_task_ids": initial_task_ids,
+            }
+        record_table = "customers"
         record_id = customer_effect.id
     elif tool == "upsert_crm":
         assert isinstance(arguments, UpsertCrmArguments) and customer is not None
@@ -195,6 +247,7 @@ async def execute_approved_step(
             select(CrmRecord)
             .where(CrmRecord.scope_id == invocation.scope_id, CrmRecord.customer_id == customer.id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         fields: dict[str, object] = {
             "company_name": customer.company_name,
@@ -240,7 +293,10 @@ async def execute_approved_step(
         arguments_hash=arguments_hash,
         record_table=record_table,
         record_id=record_id,
-        effect_metadata={"status": "DRAFT" if tool == "draft_welcome_email" else "SUCCEEDED"},
+        effect_metadata={
+            "status": "DRAFT" if tool == "draft_welcome_email" else "SUCCEEDED",
+            **metadata,
+        },
     )
     session.add(receipt)
     attempt = await session.scalar(
@@ -253,6 +309,7 @@ async def execute_approved_step(
         )
         .order_by(StepAttempt.cycle.desc(), StepAttempt.attempt_number.desc())
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if attempt is None:
         attempt = StepAttempt(
@@ -288,6 +345,7 @@ async def _active_principal(session: AsyncSession, session_id: UUID) -> UserSess
             User.is_active.is_(True),
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
 
@@ -302,12 +360,11 @@ async def _active_approver(session: AsyncSession, approval: Approval) -> bool:
             UserSession.id == approval.actor_session_id,
             UserSession.user_id == approval.actor_user_id,
             UserSession.role == "approver",
-            UserSession.revoked_at.is_(None),
-            UserSession.expires_at > datetime.now(UTC),
             User.role == "approver",
             User.is_active.is_(True),
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     return actor is not None
 
@@ -361,6 +418,12 @@ async def _receipt_target_exists(
                 EmailOutbox.id == receipt.record_id,
                 EmailOutbox.scope_id == scope_id,
                 EmailOutbox.status == "DRAFT",
+            )
+        )
+    elif receipt.record_table == "onboarding_tasks":
+        row = await session.scalar(
+            select(OnboardingTask.id).where(
+                OnboardingTask.id == receipt.record_id, OnboardingTask.scope_id == scope_id
             )
         )
     else:

@@ -20,7 +20,7 @@ from app.llm.errors import (
     PlannerOutputError,
     PlannerSemanticError,
 )
-from app.llm.groq import MODEL_ID, PROMPT_VERSION, GroqPlanner
+from app.llm.groq import MODEL_ID, PROMPT_VERSION, GroqPlanner, workspace_token_reservation
 from app.llm.replay import ReplayPlanner
 from app.schemas.planning import NormalizedRequest
 from app.services.llm_quota import reserve_live_attempt
@@ -112,7 +112,9 @@ async def _run_reserved_live_plan(
         repair_feedback: str | None = None
         for attempt in range(2):
             await db.commit()
-            await reserve_live_attempt(db, session_id=session_id)
+            await reserve_live_attempt(
+                db, session_id=session_id, reserved_tokens=workspace_token_reservation(request)
+            )
             started = time.perf_counter()
             try:
                 result = await selected_provider.plan(request, repair_feedback=repair_feedback)

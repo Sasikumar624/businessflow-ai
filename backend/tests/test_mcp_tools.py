@@ -87,7 +87,17 @@ def test_stdio_tools_execute_exact_approved_plan_and_save_draft_only() -> None:
         )
         assert captured.returncode == 0, captured.stderr
         result = json.loads(captured.stdout)
-        assert result == ["create_customer", "upsert_crm", "draft_welcome_email", 1, 1, 1, 3]
+        assert result == [
+            "create_customer",
+            "upsert_crm",
+            "draft_welcome_email",
+            "update_customer_profile",
+            "apply_onboarding_task",
+            1,
+            1,
+            1,
+            3,
+        ]
         events = [json.loads(line) for line in captured.stderr.splitlines() if line.startswith("{")]
         committed = [event for event in events if event.get("event") == "mcp_step_committed"]
         assert {event["step_id"] for event in committed} == set(REQUESTED_ACTIONS)
@@ -107,7 +117,13 @@ def test_stdio_startup_lists_allowlisted_tools_without_business_writes(
     application_logger.addHandler(caplog.handler)
     try:
         names = run_db(_list_available_tools(fixture))
-        assert set(names) == {"create_customer", "upsert_crm", "draft_welcome_email"}
+        assert set(names) == {
+            "create_customer",
+            "upsert_crm",
+            "draft_welcome_email",
+            "update_customer_profile",
+            "apply_onboarding_task",
+        }
         assert run_db(_sandbox_counts(fixture)) == (0, 0, 0)
         assert "MCP server shutdown issue" not in caplog.text
         assert "MCP shutdown failed" not in caplog.text

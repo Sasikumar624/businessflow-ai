@@ -54,8 +54,13 @@ def test_live_planning_repairs_once_and_records_each_attempt(
     session_id, user_id = uuid4(), uuid4()
     quota_start = datetime(2600, 1, 1, tzinfo=UTC) + timedelta(days=session_id.int % 100_000)
 
-    async def reserve_synthetic_attempt(db: AsyncSession, *, session_id: UUID) -> None:
-        await reserve_live_attempt(db, session_id=session_id, now=quota_start)
+    async def reserve_synthetic_attempt(
+        db: AsyncSession, *, session_id: UUID, reserved_tokens: int = 2048
+    ) -> None:
+        assert reserved_tokens == 2048
+        await reserve_live_attempt(
+            db, session_id=session_id, now=quota_start, reserved_tokens=reserved_tokens
+        )
 
     monkeypatch.setattr("app.services.planning.reserve_live_attempt", reserve_synthetic_attempt)
     request = NormalizedRequest(

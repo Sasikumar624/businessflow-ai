@@ -8,9 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.sql import text
 
 from app.core.config import get_settings
-from app.db import models  # noqa: F401 - register metadata models
+from app.db import (
+    models,  # noqa: F401 - register metadata models
+    workspace_models,  # noqa: F401 - register workspace tables
+)
 
-EXPECTED_SCHEMA_REVISION = "0005_execution_audit"
+EXPECTED_SCHEMA_REVISION = "0006_customer_workspace"
 logger = logging.getLogger(__name__)
 
 

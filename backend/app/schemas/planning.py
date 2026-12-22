@@ -1,16 +1,20 @@
 """Strict, model-independent contracts for onboarding requests and proposed plans."""
 
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from pydantic import (
     AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     StringConstraints,
     field_validator,
+    model_serializer,
 )
+
+from app.schemas.workspace import ProfileChangeArguments, TaskChangeArguments, WorkspaceContext
 
 CompanyName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]
 ContactName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=100)]
@@ -60,6 +64,7 @@ class OnboardingInput(StrictModel):
         max_length=3,
     )
     request_text: RequestText | None = None
+    workspace: WorkspaceContext | None = None
 
     @field_validator("requested_actions")
     @classmethod
@@ -76,8 +81,21 @@ class NormalizedRequest(StrictModel):
     contact_name: ContactName
     contact_email: Email
     consent_confirmed: Literal[True]
-    requested_actions: list[ActionName] = Field(min_length=1, max_length=3)
+    requested_actions: list[
+        ActionName | Literal["update_customer_profile", "apply_onboarding_task"]
+    ] = Field(min_length=1, max_length=3)
     request_text: RequestText | None = None
+    workspace: WorkspaceContext | None = None
+    change: ProfileChangeArguments | TaskChangeArguments | None = None
+
+    @model_serializer(mode="wrap")
+    def legacy_compatible_dump(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        result = cast(dict[str, object], handler(self))
+        if self.workspace is None:
+            result.pop("workspace", None)
+        if self.change is None:
+            result.pop("change", None)
+        return result
 
 
 class CreateCustomerArguments(StrictModel):
@@ -114,8 +132,20 @@ class DraftWelcomeEmailStep(StrictModel):
     arguments: DraftWelcomeEmailArguments
 
 
+class ProfileChangeStep(StrictModel):
+    step_id: Literal["update_customer_profile"] = "update_customer_profile"
+    tool: Literal["update_customer_profile"]
+    arguments: ProfileChangeArguments
+
+
+class TaskChangeStep(StrictModel):
+    step_id: Literal["apply_onboarding_task"] = "apply_onboarding_task"
+    tool: Literal["apply_onboarding_task"]
+    arguments: TaskChangeArguments
+
+
 PlanStep = Annotated[
-    CreateCustomerStep | UpsertCrmStep | DraftWelcomeEmailStep,
+    CreateCustomerStep | UpsertCrmStep | DraftWelcomeEmailStep | ProfileChangeStep | TaskChangeStep,
     Field(discriminator="tool"),
 ]
 

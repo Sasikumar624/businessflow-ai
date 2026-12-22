@@ -126,6 +126,8 @@ export interface PlanPreview {
     contact_name: string;
     contact_email: string;
     consent_confirmed: true;
+    workspace?: Record<string, unknown>;
+    change?: Record<string, unknown>;
   };
   plan: { steps: PlanStep[] };
   mode: "live" | "replay";
@@ -152,6 +154,25 @@ export type PlanStep =
       step_id: "draft_welcome_email";
       tool: "draft_welcome_email";
       arguments: { contact_email: string; subject: string; body: string };
+    }
+  | {
+      step_id: "update_customer_profile";
+      tool: "update_customer_profile";
+      arguments: {
+        customer_id: string;
+        expected_revision: number;
+        profile: Record<string, unknown>;
+      };
+    }
+  | {
+      step_id: "apply_onboarding_task";
+      tool: "apply_onboarding_task";
+      arguments: {
+        customer_id: string;
+        expected_revision: number;
+        task_id: string | null;
+        task: Record<string, unknown>;
+      };
     };
 
 export interface ApprovalDecisionResponse {

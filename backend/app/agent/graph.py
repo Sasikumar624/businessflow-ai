@@ -57,6 +57,12 @@ def build_planning_graph(
             return _failed("prepare", "state_invalid")
         if state["scope_id"] != str(expected_scope_id):
             return _failed("prepare", "scope_mismatch")
+        if state["onboarding_input"].get("change") is not None:
+            try:
+                change_request = NormalizedRequest.model_validate(state["onboarding_input"])
+            except ValidationError:
+                return _failed("prepare", "input_invalid")
+            return {**state_update, "normalized_request": change_request.model_dump(mode="json")}
         try:
             intake = OnboardingInput.model_validate(state["onboarding_input"])
         except ValidationError:

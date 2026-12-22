@@ -19,7 +19,7 @@ class LiveRunRequest(OnboardingInput):
 class LiveRunResponse(BaseModel):
     run_id: UUID
     status: AgentRunStatus
-    mode: Literal["live"] = "live"
+    mode: Literal["live", "replay"] = "live"
     plan_version: int | None
     failure_code: str | None
     missing_fields: list[str]

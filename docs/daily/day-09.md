@@ -159,3 +159,56 @@ failed with an expired-session error and both permitted hosted health probes
 failed with `WebException`. Free-plan/settings/deployed-SHA checks remain open.
 No configuration save, schema mutation, deployment or business write occurred.
 The deployment plan is ready for account verification and explicit owner approval.
+
+## Existing Render account inspection — 2026-12-21
+
+Continued D9.3 with a clean starting source worktree. Native Chrome read-only
+inspection now confirms the existing Render service is Docker/Free on branch
+`main`. Its Live and last-successful-deploy reference is `9ce5c4d`, rather than
+the prepared passing candidate `8b188f1`. This dashboard observation does not
+establish current health/readiness. The environment page contains the expected
+six variable names, with values masked; no values were revealed or changed.
+Render/Neon plugins were found in the directory but are not installed. The browser
+host was unavailable; native access worked, with two user-input interruptions.
+Neon Free-plan and remaining settings checks remain open. No deployment, schema
+command, configuration save, secret export, live inference or business effect.
+Only hosting/sprint/daily evidence documentation changed; application checks were
+not rerun for these documentation edits. D9.3 remains IN_PROGRESS, awaiting the
+remaining account review and explicit authorization for the documented plan.
+
+## Saved draft and dashboard usability fixes — 2026-12-21
+
+Owner demonstrated a completed live run (one customer, CRM row and draft; three
+receipts/attempts; zero emails sent), then found saved-plan access failed. The
+preview API rejected COMPLETED runs despite the report offering a view button.
+Added scoped read access for completed plans. The new regression reproduced 409
+before the fix; the focused approval/run API suite then passed 11 tests, including
+terminal mutation denial and unrelated-demo isolation. Backend Ruff and mypy passed.
+
+At the owner's further request, repaired cramped history/plan layout, wrapping,
+access-panel alignment, report count readability, keyboard focus/navigation,
+synthetic-email guidance and stale plan/report switching. Workflow and technical
+audit details use disclosures. Frontend lint, types, formatting and permitted
+production builds passed; the first restricted build hit worker EPERM. See sprint
+entry for exact commands. Browser AX inspection confirmed updated local controls;
+capture failures prevented final rendered/mobile and saved-draft acceptance.
+Restart the local backend before retesting its route. No new inference, business
+effects, deployment or billing changes by agent. Hosting/release remain incomplete.
+
+
+## Approved customer workspace extension ? 2026-12-22
+
+Implemented the owner-approved customer workspace expansion locally. See
+[customer-workspace.md](../customer-workspace.md) for features, use, authorization,
+limits and migration procedure, and [sprint.md](../sprint.md) for actual evidence.
+The final backend suite passed 129 tests (79.38s); lint/format/type checks and
+frontend static export passed. No new live inference or hosted schema/deployment
+change occurred. Chrome capture failed after reset; rendered desktop/mobile and
+keyboard acceptance remain open. D9.3 and the release remain IN_PROGRESS.
+
+Final disposable-container verification also passed after an initial `/workspace`
+404 exposed the missing static export route mapping. The rebuilt image serves the
+workspace/assets, protects private APIs, discovers exactly five MCP tools without
+invoking them, passes Alembic drift/pip checks, and leaves zero customer/CRM/draft/
+task rows. Only task-created local containers were used and stopped. Browser
+acceptance, remote CI and hosted rollout remain open; no new live call occurred.

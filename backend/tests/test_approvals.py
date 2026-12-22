@@ -142,7 +142,38 @@ def test_approver_previews_exact_plan_and_stale_hash_is_conflict(client: TestCli
         cleanup_run(run_id, (owner_name, approver_name))
 
 
-def test_signed_out_operator_plan_cannot_be_approved(client: TestClient) -> None:
+def test_completed_plan_remains_readable_but_cannot_be_approved_again(client: TestClient) -> None:
+    run_id, owner_name, approver_name = seed_pending_run()
+    try:
+        csrf = login(client, approver_name)
+        path = f"/api/v1/runs/{run_id}"
+        original = client.get(f"{path}/plan").json()
+
+        async def mark_completed() -> None:
+            async with database.session_factory() as db:
+                run = await db.get(Run, run_id)
+                assert run is not None
+                run.status = "COMPLETED"
+                await db.commit()
+
+        run_db(mark_completed())
+        saved = client.get(f"{path}/plan")
+        assert saved.status_code == 200
+        assert saved.json() == original
+        binding = {"plan_version": original["plan_version"], "plan_hash": original["plan_hash"]}
+        headers = {"Origin": TEST_ORIGIN, "X-CSRF-Token": csrf}
+        assert client.post(f"{path}/approve", headers=headers, json=binding).status_code == 409
+        assert client.post(f"{path}/reject", headers=headers, json=binding).status_code == 409
+        assert client.get(f"{path}/plan").json() == original
+
+        outsider = TestClient(client.app)
+        outsider.post("/api/v1/auth/demo", headers={"Origin": TEST_ORIGIN})
+        assert outsider.get(f"{path}/plan").status_code == 404
+    finally:
+        cleanup_run(run_id, (owner_name, approver_name))
+
+
+def test_signed_out_operator_retains_durable_account_ownership(client: TestClient) -> None:
     run_id, owner_name, approver_name = seed_pending_run()
     try:
         csrf = login(client, approver_name)
@@ -160,13 +191,12 @@ def test_signed_out_operator_plan_cannot_be_approved(client: TestClient) -> None
                 await db.commit()
 
         run_db(end_operator_session())
-        assert client.get(f"{path}/plan").json()["owner_session_active"] is False
+        assert client.get(f"{path}/plan").json()["owner_session_active"] is True
         binding = {"plan_version": preview["plan_version"], "plan_hash": preview["plan_hash"]}
         headers = {"Origin": TEST_ORIGIN, "X-CSRF-Token": csrf}
         response = client.post(f"{path}/approve", headers=headers, json=binding)
-        assert response.status_code == 409
-        assert response.json()["error"]["code"] == "operator_session_inactive"
-        assert client.post(f"{path}/reject", headers=headers, json=binding).status_code == 200
+        assert response.status_code == 200
+        assert response.json()["decision"] == "APPROVED"
     finally:
         cleanup_run(run_id, (owner_name, approver_name))
 
@@ -231,7 +261,11 @@ def test_rejection_is_durable_and_terminal_without_business_effects(client: Test
         rejected = client.post(
             f"/api/v1/runs/{run_id}/reject",
             headers={"Origin": TEST_ORIGIN, "X-CSRF-Token": csrf},
-            json={"plan_version": 1, "plan_hash": preview["plan_hash"]},
+            json={
+                "plan_version": 1,
+                "plan_hash": preview["plan_hash"],
+                "reason": "Synthetic details need correction.",
+            },
         )
         assert rejected.status_code == 200
         assert rejected.json()["decision"] == "REJECTED"

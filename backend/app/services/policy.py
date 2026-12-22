@@ -107,8 +107,9 @@ async def assess_onboarding_request(
         contact_name=" ".join(request.contact_name.split()),
         contact_email=str(request.contact_email).lower(),
         consent_confirmed=True,
-        requested_actions=request.requested_actions,
+        requested_actions=[action for action in request.requested_actions],
         request_text=request.request_text,
+        workspace=request.workspace,
     )
     return RequestAssessment("READY", normalized, ())
 
@@ -116,6 +117,22 @@ async def assess_onboarding_request(
 def validate_plan_semantics(request: NormalizedRequest, plan: ProposedPlan) -> None:
     """Enforce exact requested actions, stable order, and intake-bound arguments."""
     from app.schemas.planning import CreateCustomerStep, DraftWelcomeEmailStep, UpsertCrmStep
+    from app.schemas.workspace import ProfileChangeArguments
+
+    if request.change is not None:
+        expected = (
+            "update_customer_profile"
+            if isinstance(request.change, ProfileChangeArguments)
+            else "apply_onboarding_task"
+        )
+        if (
+            request.requested_actions != [expected]
+            or len(plan.steps) != 1
+            or plan.steps[0].tool != expected
+            or plan.steps[0].arguments != request.change
+        ):
+            raise PlannerSemanticError("The change does not match the exact requested values")
+        return
 
     action_order = ("create_customer", "upsert_crm", "draft_welcome_email")
     expected_ids = [action for action in action_order if action in request.requested_actions]

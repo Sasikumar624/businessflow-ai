@@ -44,12 +44,12 @@ from app.llm.base import ProviderResult
 from app.llm.errors import PlannerError, PlannerSemanticError, ReplayFixtureError
 from app.schemas.planning import NormalizedRequest, ProposedPlan
 from app.services.execution import ExecutionConflictError, execute_approved_run
+from app.services.ownership import record_owner
 from app.services.policy import validate_plan_semantics
 from app.services.runs import (
     RunStateConflictError,
     RunUnavailableError,
     SessionUnavailableError,
-    active_owner_session,
     create_fixture_replay_run,
     plan_private_intake,
     replan_fixture_run,
@@ -76,6 +76,10 @@ async def list_runs(
         query = query.join(UserSession, UserSession.id == Run.session_id).where(
             UserSession.role == "operator",
             UserSession.user_id.is_not(None),
+        )
+    elif auth.role == "operator":
+        query = query.join(UserSession, UserSession.id == Run.session_id).where(
+            UserSession.user_id == auth.session.user_id, UserSession.role == "operator"
         )
     else:
         query = query.where(Run.session_id == auth.session.id)
@@ -378,7 +382,7 @@ async def preview_plan(run_id: UUID, auth: CurrentAuth, db: DbSession) -> PlanPr
     """Return the persisted exact plan only to its owner or an authorized approver."""
     run = await _accessible_run(db, run_id=run_id, auth=auth)
     if (
-        run.status not in {"WAITING_APPROVAL", "EXECUTING", "FAILED"}
+        run.status not in {"WAITING_APPROVAL", "EXECUTING", "FAILED", "COMPLETED", "REJECTED"}
         or run.current_plan_version is None
     ):
         raise ApiError(409, "run_plan_unavailable", "The run has no available plan.")
@@ -386,7 +390,7 @@ async def preview_plan(run_id: UUID, auth: CurrentAuth, db: DbSession) -> PlanPr
     _validate_stored_plan(run, plan)
     return PlanPreview(
         run_id=run.id,
-        owner_session_active=await active_owner_session(db, session_id=run.session_id) is not None,
+        owner_session_active=await record_owner(db, run.session_id) is not None,
         plan_version=plan.plan_version,
         plan_hash=plan.plan_hash.hex(),
         normalized_request=plan.normalized_request,
@@ -546,7 +550,12 @@ async def _decide(
     if auth.role != "approver" or auth.is_demo or auth.user is None:
         raise ApiError(403, "approver_required", "An authorized private approver is required.")
 
-    run = await db.scalar(select(Run).where(Run.id == run_id).with_for_update())
+    run = await db.scalar(
+        select(Run)
+        .where(Run.id == run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if run is None:
         raise ApiError(404, "run_unavailable", "The run is unavailable.")
     owner = await db.scalar(select(UserSession).where(UserSession.id == run.session_id))
@@ -556,11 +565,13 @@ async def _decide(
         )
     if run.status != "WAITING_APPROVAL" or run.current_plan_version != payload.plan_version:
         raise ApiError(409, "stale_plan", "The plan version is no longer current.")
-    if decision == "APPROVED" and await active_owner_session(db, session_id=owner.id) is None:
+    if decision == "REJECTED" and not (payload.reason and payload.reason.strip()):
+        raise ApiError(422, "rejection_reason_required", "Explain why this request is rejected.")
+    if decision == "APPROVED" and await record_owner(db, owner.id) is None:
         raise ApiError(
             409,
             "operator_session_inactive",
-            "The operator session ended. Ask the operator to submit a new request.",
+            "The requesting operator account is unavailable.",
         )
     plan = await _current_plan(db, run, lock=True)
     _validate_stored_plan(run, plan)
@@ -583,6 +594,7 @@ async def _decide(
         actor_user_id=auth.user.id,
         simulated=False,
         decided_at=datetime.now(UTC),
+        reason=payload.reason.strip() if payload.reason else None,
     )
     db.add(approval)
     db.add(
@@ -610,7 +622,12 @@ async def _decide(
 async def _accessible_run(db: AsyncSession, *, run_id: UUID, auth: AuthContext) -> Run:
     query = select(Run).where(Run.id == run_id)
     if auth.role != "approver":
-        query = query.where(Run.session_id == auth.session.id)
+        if auth.role == "operator":
+            query = query.join(UserSession, Run.session_id == UserSession.id).where(
+                UserSession.user_id == auth.session.user_id, UserSession.role == "operator"
+            )
+        else:
+            query = query.where(Run.session_id == auth.session.id)
     else:
         query = query.join(UserSession, UserSession.id == Run.session_id).where(
             UserSession.role == "operator",
@@ -627,7 +644,7 @@ async def _current_plan(db: AsyncSession, run: Run, *, lock: bool = False) -> Ru
         RunPlan.run_id == run.id, RunPlan.plan_version == run.current_plan_version
     )
     if lock:
-        query = query.with_for_update()
+        query = query.with_for_update().execution_options(populate_existing=True)
     plan = await db.scalar(query)
     if plan is None:
         raise ApiError(409, "plan_unavailable", "The current plan is unavailable.")

@@ -17,7 +17,15 @@ from app.core.logging import emit_event
 from app.mcp_tools.contracts import ToolInvocation, ToolReceiptResult
 
 logger = logging.getLogger(__name__)
-ALLOWED_TOOLS = frozenset({"create_customer", "upsert_crm", "draft_welcome_email"})
+ALLOWED_TOOLS = frozenset(
+    {
+        "create_customer",
+        "upsert_crm",
+        "draft_welcome_email",
+        "update_customer_profile",
+        "apply_onboarding_task",
+    }
+)
 SAFE_TOOL_ERRORS = frozenset(
     {
         "invalid_arguments",
@@ -120,7 +128,7 @@ class McpToolClient:
             raise McpTransportError("The MCP server exposed an unexpected tool set")
         return names
 
-    async def call_tool(self, name: str, arguments: dict[str, str]) -> ToolReceiptResult:
+    async def call_tool(self, name: str, arguments: dict[str, object]) -> ToolReceiptResult:
         """Call one allowlisted tool and validate its structured receipt response."""
         if name not in ALLOWED_TOOLS:
             raise ValueError("The requested MCP tool is not allowlisted")

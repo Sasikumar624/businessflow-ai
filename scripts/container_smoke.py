@@ -32,12 +32,15 @@ def main() -> None:
     assert json.loads(fetch("/ready", 200)) == {"status": "ready"}
     html = fetch("/", 200).decode()
     assert fetch("/?run=synthetic-smoke", 200).decode() == html
+    workspace = fetch("/workspace", 200).decode()
+    assert fetch("/workspace?view=customers", 200).decode() == workspace
     assert "paths" in json.loads(fetch("/openapi.json", 200))
     fetch("/api/v1/auth/me", 401)
+    fetch("/api/v1/workspace/customers", 401)
     assert json.loads(fetch("/api/v1/unknown", 404)) == {"detail": "Not Found"}
-    assets = re.findall(r'(?:src|href)="(/_next/static/[^\"]+)"', html)
+    assets = re.findall(r'(?:src|href)="(/_next/static/[^\"]+)"', html + workspace)
     assert assets, "Dashboard is missing exported assets"
-    for asset in assets[:3]:
+    for asset in dict.fromkeys(assets):
         fetch(asset, 200)
     assert os.getuid() != 0
     assert Settings().llm_mode == "replay" and not Settings().llm_live_enabled

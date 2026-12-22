@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import sys
+from uuid import UUID
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -24,6 +25,12 @@ from app.schemas.planning import (
     CreateCustomerArguments,
     DraftWelcomeEmailArguments,
     UpsertCrmArguments,
+)
+from app.schemas.workspace import (
+    CustomerProfile,
+    ProfileChangeArguments,
+    TaskChangeArguments,
+    TaskValues,
 )
 
 logger = logging.getLogger("app.mcp_tools.server")
@@ -116,6 +123,33 @@ def build_server(
         except ValidationError:
             raise ToolError("invalid_arguments") from None
         return await invoke("draft_welcome_email", arguments)
+
+    @server.tool()
+    async def update_customer_profile(
+        customer_id: str, expected_revision: int, profile: CustomerProfile
+    ) -> ToolReceiptResult:
+        """Apply only an exact independently approved profile revision."""
+        return await invoke(
+            "update_customer_profile",
+            ProfileChangeArguments(
+                customer_id=UUID(customer_id), expected_revision=expected_revision, profile=profile
+            ),
+        )
+
+    @server.tool()
+    async def apply_onboarding_task(
+        customer_id: str, expected_revision: int, task: TaskValues, task_id: str | None = None
+    ) -> ToolReceiptResult:
+        """Apply only an exact independently approved task revision."""
+        return await invoke(
+            "apply_onboarding_task",
+            TaskChangeArguments(
+                customer_id=UUID(customer_id),
+                expected_revision=expected_revision,
+                task_id=UUID(task_id) if task_id else None,
+                task=task,
+            ),
+        )
 
     return server
 

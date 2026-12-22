@@ -109,7 +109,7 @@ async def login(
         token_hash=hash_session_token(raw_token),
         user_id=user.id,
         role=user.role,
-        scope_id=uuid4(),
+        scope_id=user.id,
         mode=get_settings().llm_mode,
         expires_at=now + timedelta(seconds=SESSION_TTL_SECONDS),
     )

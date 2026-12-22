@@ -39,6 +39,8 @@ class GroqPlanner:
     ) -> ProviderResult:
         if repair_feedback is not None and repair_feedback not in REPAIR_CODES:
             raise PlannerOutputError("The planner repair code is not recognized")
+        if request.change is not None:
+            raise PlannerOutputError("Human-authored changes do not use model inference")
         started = time.perf_counter()
         try:
             client = cast(Any, self._client)
@@ -54,7 +56,7 @@ class GroqPlanner:
                         "content": json.dumps(
                             {
                                 "instructions": _load_prompt(self._prompt_version),
-                                "intake": request.model_dump(),
+                                "intake": planner_intake(request),
                                 "repair_feedback": repair_feedback,
                             },
                             separators=(",", ":"),
@@ -124,6 +126,31 @@ class GroqPlanner:
             input_tokens=usage.prompt_tokens if usage else None,
             output_tokens=usage.completion_tokens if usage else None,
         )
+
+
+def planner_intake(request: NormalizedRequest) -> dict[str, object]:
+    """Send bounded planning context, never task state or stored customer notes."""
+    result = request.model_dump(mode="json", exclude={"workspace", "change"})
+    if request.workspace:
+        result["onboarding_preferences"] = {
+            "industry": request.workspace.profile.industry,
+            "requirements": request.workspace.profile.requirements,
+            "preferred_language": request.workspace.profile.preferred_language,
+            "draft_style_instructions": request.workspace.template_instructions,
+        }
+    return result
+
+
+def workspace_token_reservation(request: NormalizedRequest) -> int:
+    """Conservative UTF-8 byte bound plus output allowance; not measured usage."""
+    if request.workspace is None:
+        return 2048
+    payload_size = len(json.dumps(planner_intake(request), ensure_ascii=False).encode("utf-8"))
+    prompt_size = max(
+        len(_load_prompt(version).encode("utf-8")) for version in ("planner_v1", "planner_v2")
+    )
+    schema_size = len(json.dumps(_provider_schema(), ensure_ascii=False).encode("utf-8"))
+    return max(2048, payload_size + prompt_size + schema_size + MAX_COMPLETION_TOKENS + 256)
 
 
 def _load_prompt(prompt_version: str = PROMPT_VERSION) -> str:

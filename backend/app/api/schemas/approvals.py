@@ -33,6 +33,8 @@ class ApprovalDecisionRequest(BaseModel):
     plan_version: int = Field(gt=0)
     plan_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
 
+    reason: str | None = Field(default=None, min_length=1, max_length=1000)
+
 
 class ApprovalDecisionResponse(BaseModel):
     """Persisted human decision; this endpoint does not execute tools."""

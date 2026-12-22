@@ -14,6 +14,10 @@ class DashboardFiles(StaticFiles):
         normalized = path.replace("\\", "/").lstrip("/")
         if normalized == "api" or normalized.startswith("api/"):
             raise HTTPException(status_code=404)
+        # Next's static export emits workspace.html; StaticFiles only resolves
+        # directory indexes automatically. Map the known route explicitly.
+        if normalized.rstrip("/") == "workspace":
+            return await super().get_response("workspace.html", scope)
         return await super().get_response(path, scope)
 
 

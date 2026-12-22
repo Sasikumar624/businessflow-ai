@@ -9,10 +9,15 @@ Deployment candidate: **`8b188f1cfc84a2f0f44e6c917d6d3acf11f4bb54`**.
 passed frontend, backend, windows-install and container jobs, confirmed through
 the public API. This revision is already on GitHub; no additional source push
 is needed for this candidate. Earlier failed CI revisions are superseded.
-Current health/readiness probes failed with `WebException`; historical HTTP 200
-observations below are not current availability evidence. Browser account
-inspection failed with an expired-session error, so Free plans, service settings
-and deployed SHA remain unverified. No deployment occurred in this review.
+Earlier health/readiness probes failed with `WebException`; historical HTTP 200
+observations below are not current availability evidence. Read-only native Chrome
+inspection on 2026-12-21 now confirms the existing Render Docker service is Free,
+uses `Sasikumar624/businessflow-ai` branch `main`, and labels
+`9ce5c4d4ebcde35d2b82985603890b33d352f7e8` as the last successfully deployed,
+Live commit. The candidate above has not been observed deployed. The Environment
+page contains all six keys listed below, with values masked; values were not
+revealed or changed. Neon Free-plan verification, current service settings and
+endpoint checks remain open. No deployment occurred in this review.
 
 Reviewable deployment plan: use only the existing Free Render service and Neon
 database; verify the exact existing database target before applying the already
@@ -25,8 +30,8 @@ authorization before execution.
 
 1. Sign into the existing Render and Neon accounts. Confirm the service compute
    plan and Neon project are Free. Do not enable billing or select an upgrade.
-   Render inspection currently redirects to its sign-in page, so account-specific
-   settings have not been verified by the agent.
+   Render's service header was observed as Free on 2026-12-21. Neon plan and
+   remaining account-specific settings still need verification.
 2. In the existing Render service's Settings, set Auto-Deploy to Off before pushing.
    This prevents a commit from deploying ahead of CI. Keep the existing service URL
    `https://businessflow-ai-qmp9.onrender.com` unless the dashboard shows another URL.

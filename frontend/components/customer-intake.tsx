@@ -26,7 +26,12 @@ export function CustomerIntake({
     });
   }
   return (
-    <form className="stack-form request-form" onSubmit={onSubmit}>
+    <form
+      className="stack-form request-form"
+      autoComplete="off"
+      aria-busy={busy}
+      onSubmit={onSubmit}
+    >
       <p>
         Private live planning uses your entries. Use fictional details and an
         email ending in .test. Nothing is written to business tables until a
@@ -35,6 +40,8 @@ export function CustomerIntake({
       <label htmlFor="company-name">Company name</label>
       <input
         id="company-name"
+        name="company_name"
+        placeholder="Demo Brickworks"
         required
         minLength={2}
         maxLength={120}
@@ -44,6 +51,8 @@ export function CustomerIntake({
       <label htmlFor="contact-name">Contact name</label>
       <input
         id="contact-name"
+        name="contact_name"
+        placeholder="Demo Operator"
         required
         minLength={2}
         maxLength={100}
@@ -53,16 +62,38 @@ export function CustomerIntake({
       <label htmlFor="contact-email">Synthetic contact email (.test)</label>
       <input
         id="contact-email"
+        name="contact_email"
         type="email"
+        autoCapitalize="none"
+        spellCheck={false}
+        placeholder="operator@demo-brickworks.test"
+        aria-describedby="contact-email-help"
+        title="Use a fictional email ending in .test, such as operator@example.test."
         required
         pattern=".+@.+\.test"
         maxLength={254}
         value={value.contact_email}
-        onChange={(event) => change("contact_email", event.target.value)}
+        onInvalid={(event) => {
+          if (event.currentTarget.validity.patternMismatch) {
+            event.currentTarget.setCustomValidity(
+              "Use a fictional email ending in .test, such as operator@example.test.",
+            );
+          }
+        }}
+        onChange={(event) => {
+          event.currentTarget.setCustomValidity("");
+          change("contact_email", event.target.value);
+        }}
       />
+      <p id="contact-email-help" className="field-help">
+        Use a fictional .test address. Personal and business email addresses are
+        not accepted. Email delivery is disabled.
+      </p>
       <label htmlFor="request-text">Onboarding request (optional)</label>
       <textarea
         id="request-text"
+        name="request_text"
+        placeholder="Create the customer and sandbox CRM records, and prepare a welcome email draft."
         rows={3}
         maxLength={4000}
         value={value.request_text}
@@ -93,6 +124,10 @@ export function CustomerIntake({
           synthetic scenario.
         </span>
       </label>
+      <p className="field-help">
+        Review both confirmations to enable planning. Changing a field clears
+        them so you can confirm the updated details.
+      </p>
       <button
         className="button button-primary"
         type="submit"

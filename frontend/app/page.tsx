@@ -159,7 +159,6 @@ export default function HomePage() {
         setAuditEvents([]);
         setActivePlan(null);
         setApprovalCommitted(false);
-        window.history.replaceState(null, "", "/");
       } else {
         setError(errorMessage(reason));
       }
@@ -186,6 +185,8 @@ export default function HomePage() {
         api.runReport(runId),
         api.runAudit(runId),
       ]);
+      setActivePlan(null);
+      setReadOnlyPlan(false);
       setActiveReport(report);
       setAuditEvents(audit);
       window.history.replaceState(
@@ -258,7 +259,7 @@ export default function HomePage() {
       setApprovalCommitted(false);
       setActiveReport(null);
       setAuditEvents([]);
-      window.history.replaceState(null, "", "/");
+      if (useDemo) window.history.replaceState(null, "", "/");
       setCsrfToken(created.csrf_token);
       setConsentConfirmed(false);
       setCorrectionConsent(false);
@@ -276,6 +277,10 @@ export default function HomePage() {
       setCsrfToken(current.csrf_token);
       const history = await api.listRuns();
       setRuns(history.items);
+      const requestedRun = new URLSearchParams(window.location.search).get(
+        "run",
+      );
+      if (requestedRun && !useDemo) await loadReport(requestedRun);
       setNotice(
         useDemo ? "Replay demo session started." : "You are signed in.",
       );
@@ -332,7 +337,7 @@ export default function HomePage() {
       }
       setNotice(
         created.status === "WAITING_APPROVAL"
-          ? `Plan version ${created.plan_version} is ready for review. Stay signed in while a separate approver reviews this request.`
+          ? `Plan version ${created.plan_version} is ready for review. An independent approver can review this request from their own session.`
           : `Request saved. ${runStatusLabel(created.status)}. Check recent activity for the next step.`,
       );
       if (session.is_demo && created.status === "WAITING_APPROVAL") {
@@ -355,6 +360,10 @@ export default function HomePage() {
     setNotice("");
     try {
       const plan = await api.previewPlan(runId);
+      if (activeReport?.run_id !== runId) {
+        setActiveReport(null);
+        setAuditEvents([]);
+      }
       setActivePlan(plan);
       setReadOnlyPlan(readOnly);
       setApprovalCommitted(false);
@@ -370,6 +379,20 @@ export default function HomePage() {
       setBusy(false);
     }
   }
+
+  const reportRunId = activeReport?.run_id;
+  useEffect(() => {
+    const heading = activePlan
+      ? "plan-review-title"
+      : reportRunId
+        ? "report-title"
+        : null;
+    if (heading) document.getElementById(heading)?.focus();
+  }, [activePlan, reportRunId]);
+
+  useEffect(() => {
+    if (error) document.getElementById("workspace-error")?.focus();
+  }, [error]);
 
   async function submitCustomer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -454,7 +477,10 @@ export default function HomePage() {
     }
   }
 
-  async function decidePlan(decision: "approve" | "reject" | "resume") {
+  async function decidePlan(
+    decision: "approve" | "reject" | "resume",
+    rejectionReason?: string,
+  ) {
     if (!activePlan) return;
     setBusy(true);
     setError("");
@@ -467,6 +493,7 @@ export default function HomePage() {
           activePlan.plan_version,
           activePlan.plan_hash,
           csrfToken,
+          rejectionReason,
         );
         setNotice("Plan rejected. No business records were written.");
         setActivePlan(null);
@@ -522,6 +549,9 @@ export default function HomePage() {
 
   return (
     <div className="workspace-shell">
+      <a className="skip-link" href="#main-content">
+        Skip to main content
+      </a>
       <aside className="workspace-rail">
         <Link className="brand" href="/" aria-label="BusinessFlow AI home">
           <span className="ribbon-mark" aria-hidden="true" />
@@ -530,6 +560,7 @@ export default function HomePage() {
           </span>
         </Link>
         <nav aria-label="Workspace navigation">
+          {session && <Link href="/workspace">Customer workspace</Link>}
           {session ? (
             <>
               <a href="#run-history">
@@ -558,7 +589,7 @@ export default function HomePage() {
           )}
         </nav>
       </aside>
-      <main className="app-shell">
+      <main className="app-shell" id="main-content" tabIndex={-1}>
         <header className="topbar">
           <span className="breadcrumb">
             Workspace <span aria-hidden="true">/</span>{" "}
@@ -587,37 +618,6 @@ export default function HomePage() {
           )}
         </header>
 
-        <section className="panel" aria-labelledby="workflow-guide-title">
-          <h2 id="workflow-guide-title">How onboarding works</h2>
-          <ol>
-            <li>
-              <strong>Operator enters a request.</strong> Replay selects a fixed
-              fictional customer. An enabled private live session accepts your
-              own synthetic details.
-            </li>
-            <li>
-              <strong>Review the proposal.</strong> Check the customer details
-              and welcome-email subject/body. A plan alone creates no business
-              records.
-            </li>
-            <li>
-              <strong>A separate person approves.</strong> Keep the operator
-              signed in. Use another browser profile or an incognito window for
-              the approver; signing out the operator prevents execution.
-            </li>
-            <li>
-              <strong>Inspect the result.</strong> After exact-plan approval,
-              sandbox tools create the records and save a draft. The report
-              verifies what actually happened.
-            </li>
-          </ol>
-          <p>
-            <strong>Email delivery is disabled.</strong> A welcome-email draft
-            is saved for review. This project never sends emails or connects to
-            a real CRM.
-          </p>
-        </section>
-
         <section className="intro">
           <div>
             <p className="eyebrow">CUSTOMER OPERATIONS</p>
@@ -635,8 +635,44 @@ export default function HomePage() {
           </div>
         </section>
 
+        <details className="panel workflow-guide">
+          <summary>How onboarding works</summary>
+          <ol>
+            <li>
+              <strong>Operator enters a request.</strong> Replay selects a fixed
+              fictional customer. An enabled private live session accepts your
+              own synthetic details.
+            </li>
+            <li>
+              <strong>Review the proposal.</strong> Check the customer details
+              and welcome-email subject/body. A plan alone creates no business
+              records.
+            </li>
+            <li>
+              <strong>A separate person approves.</strong> Use another browser
+              profile or an incognito window for the approver. Private requests
+              remain owned by the operator account across sign-ins.
+            </li>
+            <li>
+              <strong>Inspect the result.</strong> After exact-plan approval,
+              sandbox tools create the records and save a draft. The report
+              verifies what actually happened.
+            </li>
+          </ol>
+          <p>
+            <strong>Email delivery is disabled.</strong> A welcome-email draft
+            is saved for review. This project never sends emails or connects to
+            a real CRM.
+          </p>
+        </details>
+
         {error && (
-          <div className="message message-error" role="alert">
+          <div
+            className="message message-error"
+            role="alert"
+            id="workspace-error"
+            tabIndex={-1}
+          >
             {error}
           </div>
         )}
@@ -867,7 +903,11 @@ export default function HomePage() {
                     <dd>{session.is_demo ? "Replay demo" : session.role}</dd>
                   </div>
                   <div>
-                    <dt>Create sample plan</dt>
+                    <dt>
+                      {session.mode === "live"
+                        ? "Create customer plan"
+                        : "Create sample plan"}
+                    </dt>
                     <dd>
                       {session.can_create_runs ? "Allowed" : "Not allowed"}
                     </dd>
@@ -877,13 +917,15 @@ export default function HomePage() {
                     <dd>{session.can_approve ? "Allowed" : "Not allowed"}</dd>
                   </div>
                   <div>
-                    <dt>Live AI planning</dt>
+                    <dt>Model inference</dt>
                     <dd>
-                      {session.can_use_live
-                        ? "Enabled for this session"
-                        : session.mode === "replay"
-                          ? "Off — replay uses saved plans"
-                          : "Switched off by the server"}
+                      {session.role === "approver"
+                        ? "Operators prepare plans"
+                        : session.can_use_live
+                          ? "Enabled for this session"
+                          : session.mode === "replay"
+                            ? "Off — replay uses saved plans"
+                            : "Switched off by the server"}
                     </dd>
                   </div>
                 </dl>
@@ -962,6 +1004,7 @@ export default function HomePage() {
                 <>
                   {!readOnlyPlan &&
                     activePlan.mode === "live" &&
+                    !activePlan.normalized_request.change &&
                     session.role === "operator" && (
                       <button
                         className="button button-secondary"
@@ -1001,7 +1044,9 @@ export default function HomePage() {
                     }}
                     onCorrectionConsentChange={setCorrectionConsent}
                     onReplan={() => void replanSelectedRun()}
-                    onDecision={(decision) => void decidePlan(decision)}
+                    onDecision={(decision, reason) =>
+                      void decidePlan(decision, reason)
+                    }
                     onClose={() => {
                       setActivePlan(null);
                       setApprovalCommitted(false);
@@ -1014,7 +1059,9 @@ export default function HomePage() {
                   <div className="section-heading">
                     <div>
                       <div className="panel-kicker">SAVED RUN SUMMARY</div>
-                      <h3>What happened</h3>
+                      <h3 id="report-title" tabIndex={-1}>
+                        What happened
+                      </h3>
                     </div>
                     <button
                       className="text-button"
@@ -1039,12 +1086,27 @@ export default function HomePage() {
                         ? "Verification failed"
                         : "Verification pending"}
                   </p>
-                  <p>
-                    {activeReport.effects.customers_created} customers created ·{" "}
-                    {activeReport.effects.crm_records_written} CRM records added
-                    · {activeReport.effects.email_drafts_created} email drafts
-                    saved · {activeReport.effects.emails_sent} emails sent
-                  </p>
+                  <dl
+                    className="effect-counts"
+                    aria-label="Recorded business effects"
+                  >
+                    <div>
+                      <dt>Customers created</dt>
+                      <dd>{activeReport.effects.customers_created}</dd>
+                    </div>
+                    <div>
+                      <dt>CRM records added</dt>
+                      <dd>{activeReport.effects.crm_records_written}</dd>
+                    </div>
+                    <div>
+                      <dt>Email drafts saved</dt>
+                      <dd>{activeReport.effects.email_drafts_created}</dd>
+                    </div>
+                    <div>
+                      <dt>Emails sent</dt>
+                      <dd>{activeReport.effects.emails_sent}</dd>
+                    </div>
+                  </dl>
                   <p>
                     {activeReport.receipt_count} receipts ·{" "}
                     {activeReport.attempt_count} attempts
@@ -1062,6 +1124,27 @@ export default function HomePage() {
                       {planningFailure(activeReport.failure_code)}
                     </p>
                   )}
+                  {activeReport.status === "WAITING_APPROVAL" && (
+                    <button
+                      type="button"
+                      className="button button-primary"
+                      disabled={busy}
+                      onClick={() => void reviewPlan(activeReport.run_id)}
+                    >
+                      Review exact plan
+                    </button>
+                  )}
+                  {activeReport.status === "REJECTED" &&
+                    activeReport.plan_version !== null && (
+                      <button
+                        className="button button-secondary"
+                        onClick={() =>
+                          void reviewPlan(activeReport.run_id, true)
+                        }
+                      >
+                        View rejected proposal
+                      </button>
+                    )}
                   {activeReport.plan_version !== null &&
                     activeReport.verification_passed && (
                       <button
@@ -1118,7 +1201,10 @@ export default function HomePage() {
                       <li key={event.id}>
                         <strong>{event.event_type.replaceAll("_", " ")}</strong>
                         <span>{formatDate(event.created_at)}</span>
-                        <small>{JSON.stringify(event.metadata)}</small>
+                        <details>
+                          <summary>Event details</summary>
+                          <pre>{JSON.stringify(event.metadata, null, 2)}</pre>
+                        </details>
                       </li>
                     ))}
                   </ol>
@@ -1174,34 +1260,48 @@ function RunRow({
           {run.run_id}
         </span>
       </div>
-      <span className={statusClass(run.status)}>
-        {runStatusLabel(run.status)}
-      </span>
-      <span className={`mode-chip mode-${run.mode}`}>
-        <span className="mode-dot" />
-        {run.mode}
-      </span>
-      {run.failure_code && (
-        <span className="failure-code">{run.failure_code}</span>
-      )}
-      {run.status === "WAITING_APPROVAL" && (
+      <div className="run-badges">
+        <span className={statusClass(run.status)}>
+          {runStatusLabel(run.status)}
+        </span>
+        <span className={`mode-chip mode-${run.mode}`}>
+          <span className="mode-dot" />
+          {run.mode}
+        </span>
+        {run.failure_code && (
+          <span className="failure-code">{run.failure_code}</span>
+        )}
+      </div>
+      <div className="run-actions">
+        {run.status === "WAITING_APPROVAL" && (
+          <button
+            className="run-review-button"
+            type="button"
+            onClick={onReview}
+            aria-pressed={isReviewing}
+            aria-label={`Review plan for request ${run.run_id.slice(0, 8)}`}
+          >
+            {isReviewing ? "Plan open" : "Review plan"}
+          </button>
+        )}
+        {onCorrect && (
+          <button
+            className="run-review-button"
+            type="button"
+            onClick={onCorrect}
+          >
+            Correct request
+          </button>
+        )}
         <button
           className="run-review-button"
           type="button"
-          onClick={onReview}
-          aria-pressed={isReviewing}
+          onClick={onReport}
+          aria-label={`View report for request ${run.run_id.slice(0, 8)}`}
         >
-          {isReviewing ? "Plan open" : "Review plan"}
+          View report
         </button>
-      )}
-      {onCorrect && (
-        <button className="run-review-button" type="button" onClick={onCorrect}>
-          Correct request
-        </button>
-      )}
-      <button className="run-review-button" type="button" onClick={onReport}>
-        View report
-      </button>
+      </div>
     </article>
   );
 }

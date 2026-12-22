@@ -193,6 +193,30 @@ function isPlanStep(value: unknown): boolean {
       typeof value.arguments.contact_email === "string"
     );
   }
+  if (value.tool === "update_customer_profile") {
+    return (
+      value.step_id === value.tool &&
+      typeof value.arguments.customer_id === "string" &&
+      typeof value.arguments.expected_revision === "number" &&
+      isRecord(value.arguments.profile) &&
+      typeof value.arguments.profile.industry === "string" &&
+      typeof value.arguments.profile.requirements === "string" &&
+      typeof value.arguments.profile.preferred_language === "string" &&
+      typeof value.arguments.profile.notes === "string"
+    );
+  }
+  if (value.tool === "apply_onboarding_task") {
+    return (
+      value.step_id === value.tool &&
+      typeof value.arguments.customer_id === "string" &&
+      typeof value.arguments.expected_revision === "number" &&
+      (value.arguments.task_id === null ||
+        typeof value.arguments.task_id === "string") &&
+      isRecord(value.arguments.task) &&
+      typeof value.arguments.task.title === "string" &&
+      typeof value.arguments.task.status === "string"
+    );
+  }
   return (
     value.tool === "draft_welcome_email" &&
     value.step_id === "draft_welcome_email" &&
@@ -215,6 +239,10 @@ function isPlanPreview(value: unknown): value is PlanPreview {
     typeof value.normalized_request.contact_name === "string" &&
     typeof value.normalized_request.contact_email === "string" &&
     value.normalized_request.consent_confirmed === true &&
+    (value.normalized_request.workspace === undefined ||
+      isRecord(value.normalized_request.workspace)) &&
+    (value.normalized_request.change === undefined ||
+      isRecord(value.normalized_request.change)) &&
     isRecord(value.plan) &&
     Array.isArray(value.plan.steps) &&
     value.plan.steps.every(isPlanStep) &&
@@ -264,7 +292,7 @@ function errorEnvelope(value: unknown): ApiErrorEnvelope {
   };
 }
 
-async function requestJson<T>(
+export async function requestJson<T>(
   path: string,
   isResponse: (value: unknown) => value is T,
   init: RequestInit = {},
@@ -404,6 +432,7 @@ export const api = {
     planVersion: number,
     planHash: string,
     csrfToken: string,
+    reason?: string,
   ) =>
     requestJson(
       `/api/v1/runs/${encodeURIComponent(runId)}/${decision}`,
@@ -414,6 +443,7 @@ export const api = {
         body: JSON.stringify({
           plan_version: planVersion,
           plan_hash: planHash,
+          reason,
         }),
       },
     ),

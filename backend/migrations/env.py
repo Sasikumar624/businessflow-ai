@@ -8,7 +8,10 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool, text
 
 from app.core.config import get_settings
-from app.db import models  # noqa: F401 - register metadata tables
+from app.db import (
+    models,  # noqa: F401 - register metadata tables
+    workspace_models,  # noqa: F401
+)
 from app.db.base import Base
 
 settings = get_settings()

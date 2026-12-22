@@ -30,9 +30,11 @@ from app.db.models import (
     User,
     UserSession,
 )
+from app.db.workspace_models import OnboardingTask
 from app.mcp_tools.client import McpToolCallError, McpToolClient, McpTransportError
 from app.mcp_tools.contracts import ToolInvocation, ToolReceiptResult
 from app.schemas.planning import NormalizedRequest, PlanStep, ProposedPlan
+from app.services.ownership import record_owner
 from app.services.policy import validate_plan_semantics
 
 MAX_TOOL_ATTEMPTS = 3
@@ -177,6 +179,16 @@ async def _existing_receipt(
                 )
             )
         ) is not None
+    elif receipt.record_table == "onboarding_tasks":
+        target_exists = (
+            await session.scalar(
+                select(OnboardingTask.id).where(
+                    OnboardingTask.id == receipt.record_id,
+                    OnboardingTask.scope_id == invocation.scope_id,
+                )
+            )
+            is not None
+        )
     else:
         return "idempotency_conflict"
     if not target_exists:
@@ -202,7 +214,12 @@ async def _claim_execution(
     recovery: bool,
 ) -> tuple[ToolInvocation, ProposedPlan, int]:
     """Revalidate distinct active actors and atomically acquire a fenced lease."""
-    run = await session.scalar(select(Run).where(Run.id == run_id).with_for_update())
+    run = await session.scalar(
+        select(Run)
+        .where(Run.id == run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if (
         run is None
         or run.session_id != operator_session_id
@@ -217,7 +234,7 @@ async def _claim_execution(
         or run.current_plan_version != plan_version
     ):
         raise ExecutionConflictError("The run is not awaiting this plan's execution")
-    operator = await _active_session(session, operator_session_id, "operator")
+    operator = await record_owner(session, operator_session_id, lock=True)
     approver = await _active_session(session, approver_session_id, "approver")
     if (
         operator is None
@@ -231,6 +248,7 @@ async def _claim_execution(
         select(RunPlan)
         .where(RunPlan.run_id == run_id, RunPlan.plan_version == plan_version)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     approval = await session.scalar(
         select(Approval)
@@ -241,13 +259,13 @@ async def _claim_execution(
             Approval.simulated.is_(False),
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if (
         plan is None
         or approval is None
         or plan.plan_hash != bytes.fromhex(plan_hash)
         or approval.plan_hash != plan.plan_hash
-        or approval.actor_session_id != approver_session_id
         or approval.actor_user_id != approver_user_id
     ):
         raise ExecutionConflictError("The exact human approval is unavailable")
@@ -271,7 +289,10 @@ async def _claim_execution(
         raise ExecutionConflictError("The approved plan failed its integrity check")
 
     claim = await session.scalar(
-        select(ExecutionClaim).where(ExecutionClaim.run_id == run_id).with_for_update()
+        select(ExecutionClaim)
+        .where(ExecutionClaim.run_id == run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     now = datetime.now(UTC)
     if claim is not None and claim.lease_expires_at > now:
@@ -293,6 +314,7 @@ async def _claim_execution(
                     StepAttempt.outcome == "STARTED",
                 )
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         committed_steps = set(
@@ -359,7 +381,7 @@ async def _execute_step(
     *,
     step_id: str,
     tool: str,
-    arguments: dict[str, str],
+    arguments: dict[str, object],
     invocation: ToolInvocation,
     cycle: int,
     database_url: str,
@@ -441,13 +463,17 @@ async def _active_session(
             User.is_active.is_(True),
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
 
 
 async def _renew_lease(session: AsyncSession, invocation: ToolInvocation) -> None:
     """Extend only the current unexpired claim and fencing generation."""
     claim = await session.scalar(
-        select(ExecutionClaim).where(ExecutionClaim.run_id == invocation.run_id).with_for_update()
+        select(ExecutionClaim)
+        .where(ExecutionClaim.run_id == invocation.run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     now = datetime.now(UTC)
     if (
@@ -502,9 +528,17 @@ async def _complete_attempt_if_started(session: AsyncSession, attempt: StepAttem
 
 async def _fail_run(session: AsyncSession, invocation: ToolInvocation, code: str) -> None:
     """Mark failure only while this execution generation still owns the run."""
-    run = await session.scalar(select(Run).where(Run.id == invocation.run_id).with_for_update())
+    run = await session.scalar(
+        select(Run)
+        .where(Run.id == invocation.run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     claim = await session.scalar(
-        select(ExecutionClaim).where(ExecutionClaim.run_id == invocation.run_id).with_for_update()
+        select(ExecutionClaim)
+        .where(ExecutionClaim.run_id == invocation.run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if (
         run is not None

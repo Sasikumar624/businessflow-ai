@@ -12,6 +12,7 @@ def test_export_serves_index_assets_and_query_reload_without_swallowing_api(tmp_
     export = tmp_path / "static"
     export.mkdir()
     (export / "index.html").write_text("<h1>Synthetic dashboard</h1>")
+    (export / "workspace.html").write_text("<h1>Synthetic workspace</h1>")
     (export / "asset.js").write_text("console.log('synthetic');")
     (export / "api").mkdir()
     (export / "api" / "secret.html").write_text("must never serve")
@@ -25,6 +26,9 @@ def test_export_serves_index_assets_and_query_reload_without_swallowing_api(tmp_
     mount_dashboard(app, export)
     client = TestClient(app)
     assert "Synthetic dashboard" in client.get("/?run=synthetic").text
+    assert "Synthetic workspace" in client.get("/workspace").text
+    assert "Synthetic workspace" in client.get("/workspace/?view=customers").text
+    assert client.get("/missing-workspace").status_code == 404
     assert client.get("/asset.js").status_code == 200
     assert client.get("/health").json() == {"status": "healthy"}
     assert client.get("/openapi.json").status_code == 200

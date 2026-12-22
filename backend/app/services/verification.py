@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.graph import canonical_plan_hash
 from app.core.logging import emit_event
 from app.db.models import (
     AuditEvent,
@@ -22,6 +23,7 @@ from app.db.models import (
     ToolReceipt,
     UserSession,
 )
+from app.db.workspace_models import OnboardingTask
 from app.schemas.planning import (
     CreateCustomerArguments,
     DraftWelcomeEmailArguments,
@@ -29,12 +31,16 @@ from app.schemas.planning import (
     ProposedPlan,
     UpsertCrmArguments,
 )
+from app.schemas.workspace import ProfileChangeArguments, TaskChangeArguments
 from app.services.policy import validate_plan_semantics
+from app.services.workspace_verification import current_revision_matches
 
 EXPECTED_TABLES = {
     "create_customer": "customers",
     "upsert_crm": "crm_records",
     "draft_welcome_email": "email_outbox",
+    "update_customer_profile": "customers",
+    "apply_onboarding_task": "onboarding_tasks",
 }
 
 
@@ -128,9 +134,9 @@ async def verify_and_report_run(
             )
     counts = await _verified_effect_counts(session, receipts)
     try:
-        proposed = ProposedPlan.model_validate(plan.plan_json)
+        report_steps = ProposedPlan.model_validate(plan.plan_json).steps
     except ValueError:
-        proposed = ProposedPlan(steps=[])
+        report_steps = []
     verified = complete or (
         run.status == "COMPLETED"
         and await _all_effects_match(session, run_id=run_id, plan=plan, receipts=receipts)
@@ -140,7 +146,7 @@ async def verify_and_report_run(
         by_step_attempts.setdefault(attempt.step_id, []).append(attempt)
     by_step_receipt = {receipt.step_id: receipt for receipt in receipts}
     steps: list[dict[str, object]] = []
-    for step in proposed.steps:
+    for step in report_steps:
         step_attempts = by_step_attempts.get(step.step_id, [])
         last_outcome = step_attempts[-1].outcome if step_attempts else None
         receipt = by_step_receipt.get(step.step_id)
@@ -217,6 +223,13 @@ async def _all_effects_match(
         validate_plan_semantics(request, proposed)
     except ValueError:
         return False
+    if plan.plan_hash.hex() != canonical_plan_hash(
+        run_id=str(run_id),
+        plan_version=plan.plan_version,
+        normalized_request=request.model_dump(mode="json"),
+        plan=proposed.model_dump(mode="json"),
+    ):
+        return False
     if len(receipts) != len(proposed.steps) or len({r.step_id for r in receipts}) != len(receipts):
         return False
     by_step = {receipt.step_id: receipt for receipt in receipts}
@@ -237,8 +250,136 @@ async def _all_effects_match(
             or receipt.idempotency_key != f"{run_id}:{plan.plan_version}:{step.step_id}"
         ):
             return False
+        scope = await session.scalar(
+            select(UserSession.scope_id)
+            .join(Run, Run.session_id == UserSession.id)
+            .where(Run.id == run_id)
+        )
+        if isinstance(step.arguments, ProfileChangeArguments):
+            customer = await session.get(Customer, receipt.record_id)
+            if (
+                customer is None
+                or customer.scope_id != scope
+                or customer.id != step.arguments.customer_id
+                or receipt.effect_metadata.get("profile")
+                != step.arguments.profile.model_dump(mode="json")
+                or receipt.effect_metadata.get("revision") != step.arguments.expected_revision + 1
+            ):
+                return False
+            if customer.revision < step.arguments.expected_revision + 1 or (
+                customer.revision == step.arguments.expected_revision + 1
+                and customer.profile != step.arguments.profile.model_dump(mode="json")
+            ):
+                return False
+            if (
+                customer.revision > step.arguments.expected_revision + 1
+                and not await current_revision_matches(
+                    session,
+                    table="customers",
+                    record_id=customer.id,
+                    scope_id=customer.scope_id,
+                    revision=customer.revision,
+                    values=customer.profile,
+                )
+            ):
+                return False
+            continue
+        if isinstance(step.arguments, TaskChangeArguments):
+            task = await session.get(OnboardingTask, receipt.record_id)
+            if (
+                task is None
+                or task.scope_id != scope
+                or task.customer_id != step.arguments.customer_id
+                or receipt.effect_metadata.get("task")
+                != step.arguments.task.model_dump(mode="json")
+                or receipt.effect_metadata.get("revision") != step.arguments.expected_revision + 1
+            ):
+                return False
+            if task.revision < step.arguments.expected_revision + 1:
+                return False
+            if task.revision == step.arguments.expected_revision + 1:
+                from app.schemas.workspace import TaskValues
+
+                values = TaskValues.model_validate(
+                    {key: getattr(task, key) for key in TaskValues.model_fields}
+                )
+                if values != step.arguments.task:
+                    return False
+            if task.revision > step.arguments.expected_revision + 1:
+                from app.schemas.workspace import TaskValues
+
+                current_values = TaskValues.model_validate(
+                    {key: getattr(task, key) for key in TaskValues.model_fields}
+                ).model_dump(mode="json")
+                if not await current_revision_matches(
+                    session,
+                    table="onboarding_tasks",
+                    record_id=task.id,
+                    scope_id=task.scope_id,
+                    revision=task.revision,
+                    values=current_values,
+                ):
+                    return False
+            continue
         if step.step_id == "create_customer":
             customer = await session.get(Customer, receipt.record_id)
+            if request.workspace and (
+                receipt.effect_metadata.get("workspace")
+                != request.workspace.model_dump(mode="json")
+                or (
+                    customer
+                    and customer.revision == 1
+                    and customer.profile != request.workspace.profile.model_dump(mode="json")
+                )
+            ):
+                return False
+            if customer and request.workspace:
+                if customer.revision > 1 and not await current_revision_matches(
+                    session,
+                    table="customers",
+                    record_id=customer.id,
+                    scope_id=customer.scope_id,
+                    revision=customer.revision,
+                    values=customer.profile,
+                ):
+                    return False
+                task_ids = receipt.effect_metadata.get("initial_task_ids")
+                if (
+                    not isinstance(task_ids, list)
+                    or not all(isinstance(item, str) for item in task_ids)
+                    or len(task_ids) != len(request.workspace.tasks)
+                    or len(set(task_ids)) != len(task_ids)
+                ):
+                    return False
+                for task_id, expected_task in zip(task_ids, request.workspace.tasks, strict=True):
+                    try:
+                        initial_task = await session.get(OnboardingTask, UUID(str(task_id)))
+                    except ValueError:
+                        return False
+                    if (
+                        initial_task is None
+                        or initial_task.customer_id != customer.id
+                        or initial_task.scope_id != customer.scope_id
+                    ):
+                        return False
+                    from app.schemas.workspace import TaskValues
+
+                    current_values = TaskValues.model_validate(
+                        {key: getattr(initial_task, key) for key in TaskValues.model_fields}
+                    ).model_dump(mode="json")
+                    if initial_task.revision == 1 and current_values != expected_task.model_dump(
+                        mode="json"
+                    ):
+                        return False
+                    if initial_task.revision > 1 and not await current_revision_matches(
+                        session,
+                        table="onboarding_tasks",
+                        record_id=initial_task.id,
+                        scope_id=initial_task.scope_id,
+                        revision=initial_task.revision,
+                        values=current_values,
+                    ):
+                        return False
             args_customer = step.arguments
             if (
                 not isinstance(args_customer, CreateCustomerArguments)
@@ -303,7 +444,11 @@ async def _verified_effect_counts(
         customer = await session.get(Customer, receipt.record_id)
         crm = await session.get(CrmRecord, receipt.record_id)
         draft = await session.get(EmailOutbox, receipt.record_id)
-        if receipt.record_table == "customers" and customer is not None:
+        if (
+            receipt.record_table == "customers"
+            and receipt.step_id == "create_customer"
+            and customer is not None
+        ):
             counts["customers"] += 1
         elif receipt.record_table == "crm_records" and crm is not None:
             counts["crm_records"] += 1
