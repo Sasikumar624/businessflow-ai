@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
+import { StatusMessage } from "../../components/status-message";
 import type { SessionInfo } from "../../lib/types";
 import {
   ProfileEditor,
@@ -67,6 +68,7 @@ export default function WorkspacePage() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [error, setError] = useState("");
+  const [requiresSignIn, setRequiresSignIn] = useState(false);
   const [notice, setNotice] = useState("");
   const [pendingRun, setPendingRun] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -148,6 +150,7 @@ export default function WorkspacePage() {
     async function load() {
       setLoading(true);
       setError("");
+      setRequiresSignIn(false);
       setCustomer(null);
       setTasks([]);
       setDrafts([]);
@@ -243,12 +246,19 @@ export default function WorkspacePage() {
           setTemplates(list);
         }
       } catch (reason) {
-        if (sequence === requestSequence.current)
+        if (sequence === requestSequence.current) {
+          if (reason instanceof ApiError && reason.status === 401) {
+            setSession(null);
+            setRequiresSignIn(true);
+            setError("Your session has ended or you are signed out.");
+            return;
+          }
           setError(
             reason instanceof Error
               ? reason.message
               : "Could not load workspace.",
           );
+        }
       } finally {
         if (sequence === requestSequence.current) setLoading(false);
       }
@@ -424,22 +434,25 @@ export default function WorkspacePage() {
           </button>
         </div>
         {error && (
-          <div
-            className="message message-error"
+          <StatusMessage
+            tone={requiresSignIn ? "info" : "error"}
             id="workspace-message"
-            role="alert"
-            tabIndex={-1}
           >
-            {error} {!session && <Link href="/">Sign in to continue</Link>}
-          </div>
+            {error}{" "}
+            {!session && (
+              <Link href={view === "approvals" ? "/?login=approver" : "/"}>
+                Sign in to continue
+              </Link>
+            )}
+          </StatusMessage>
         )}
-        {notice && (
-          <p className="message message-success" role="status">
+        {notice && !error && (
+          <StatusMessage tone={pendingRun ? "info" : "success"}>
             {notice}{" "}
             {pendingRun && (
               <Link href={`/?run=${pendingRun}`}>Open proposed change</Link>
             )}
-          </p>
+          </StatusMessage>
         )}
         {loading ? (
           <p className="loading-card" role="status">
@@ -675,7 +688,7 @@ export default function WorkspacePage() {
                           {c.completed_tasks} tasks done · {c.open_tasks} open
                         </p>
                         {c.partial_completion && (
-                          <p className="failure-code">
+                          <p className="field-warning">
                             Customer exists; check the related request for
                             partial effects.
                           </p>
@@ -779,9 +792,13 @@ export default function WorkspacePage() {
                         <article className="workspace-task" key={t.id}>
                           <h3>{t.title}</h3>
                           <p>{t.description}</p>
-                          <span className="status">{label(t.status)}</span>
+                          <span
+                            className={`status status-${t.status.toLowerCase()}`}
+                          >
+                            {label(t.status)}
+                          </span>
                           {t.overdue && (
-                            <strong className="failure-code"> Overdue</strong>
+                            <strong className="field-warning"> Overdue</strong>
                           )}
                           <p>Due: {t.due_date ?? "No due date"}</p>
                           <p>{t.completion_note}</p>

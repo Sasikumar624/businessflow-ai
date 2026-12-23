@@ -212,3 +212,60 @@ workspace/assets, protects private APIs, discovers exactly five MCP tools withou
 invoking them, passes Alembic drift/pip checks, and leaves zero customer/CRM/draft/
 task rows. Only task-created local containers were used and stopped. Browser
 acceptance, remote CI and hosted rollout remain open; no new live call occurred.
+
+
+## Authorized operator registration extension - 2026-12-23
+
+Added Create account on the signed-out dashboard with username/password confirmation
+and clear pending-owner-activation guidance. The strict rate-limited backend creates
+inactive operators using Argon2 and a conflict-safe insert; no session, approver role
+or live-model access is granted by signup. The owner activates a reviewed username
+through `docker compose exec app python -m app.cli activate-operator --username name`.
+Exact-plan approval remains independent. No schema/dependency changes or email sent.
+
+Verification: initial missing-endpoint regression failed 404 as expected; focused
+registration/auth tests passed 27 in 6.54s; full isolated replay suite passed 141 in
+81.79s, one existing telemetry warning. Backend Ruff lint/format (101 files) and
+Linux-target mypy (65 files) passed. Frontend lint/types/format and permitted static
+build passed after restricted TypeScript worker EPERM. Docker rebuilt successfully;
+old local DB port conflict was resolved by stopping only that obsolete container.
+The updated app is healthy at http://127.0.0.1:3000. Read-only endpoint/OpenAPI and
+packaged CLI --help/pip checks passed. No actual hosted signup, activation, live call,
+new migration, business workflow, commit, push or deployment by agent.
+
+Browser-host access was unavailable; native Brave navigation was twice interrupted
+by detected user input. No rendered signup/mobile/keyboard success claimed. See
+[sprint.md](../sprint.md) for exact evidence and [user-guide.md](../user-guide.md) for
+usage. Registration automated gates pass; rendered acceptance and overall hosted
+release remain IN_PROGRESS. Next is rendered review of this feature, not another
+sprint ticket. Suggested commit: `feat: add operator registration with owner activation`.
+
+
+## Approved staff sign-in tabs - 2026-12-23
+
+Implemented the owner-approved separate Employee / Operator and Approver tabs.
+Only Employee offers signup; the owner-activation boundary is retained. Passwords
+clear on tab change, tabs support arrows/Home/End, and mismatch/inactive feedback
+uses amber guidance. The optional login expected_role is checked against the
+stored role after credentials and before touching a session; registration rejects
+that field. Employees enter onboarding, approvers enter the approval queue, and
+specific request links take priority. Existing sessions/legacy API clients remain
+compatible. No database migration or new account permissions.
+
+Observed verification: missing-field regression failed 422 before the change;
+focused auth/signup tests passed 43 in 18.46s; full isolated replay suite passed
+157 in 186.98s with one existing telemetry warning. Ruff lint/format (101 files),
+mypy (65 sources), frontend lint/types/format and final Linux Docker build passed.
+Initial lint flagged internal window.location navigation; useRouter fixed it.
+Code-level React/handler checks passed tab labels, signup visibility, routing,
+request-link priority and keyboard focus/password reset. App healthy; read-only
+HTTP/OpenAPI checks passed. See sprint log for exact evidence/image identifier.
+Rendered desktop/mobile acceptance remains pending. Existing source work and
+generated-file baselines were preserved; no hosted account action, live inference,
+new migration, commit, push or remote deployment. D9.3/release remain IN_PROGRESS.
+Suggested commit: `feat: separate employee and approver sign-in`.
+
+Final browser review was blocked: browser host unavailable; after native Chrome
+selection, Reload was rejected with "Computer Use was not approved to use Google
+Chrome." No workaround input attempted, and no new rendered/browser-keyboard
+success claimed. Local app remains healthy with the new build; Ctrl+F5 loads it.

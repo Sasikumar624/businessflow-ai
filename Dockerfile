@@ -30,6 +30,7 @@ RUN python -m pip install --no-cache-dir --no-index --find-links=/wheels -r requ
 COPY backend/app ./app
 COPY backend/migrations ./migrations
 COPY backend/alembic.ini ./alembic.ini
+COPY scripts/checkpoint_setup.py /app/scripts/checkpoint_setup.py
 
 COPY --from=frontend-build /build/frontend/out ./static
 

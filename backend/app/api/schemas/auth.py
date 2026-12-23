@@ -7,18 +7,41 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-class LoginRequest(BaseModel):
-    """Credentials for an account provisioned by the local operator CLI."""
+class CredentialsRequest(BaseModel):
+    """Shared credential validation; preserve password whitespace exactly."""
 
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="forbid")
 
     username: str = Field(min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9._-]+$")
     password: str = Field(min_length=1, max_length=128)
 
-    @field_validator("username")
+    @field_validator("username", mode="before")
     @classmethod
     def normalize_username(cls, value: str) -> str:
-        return value.lower()
+        return value.strip().lower() if isinstance(value, str) else value
+
+
+class LoginRequest(CredentialsRequest):
+    """The selected login tab is a constraint, never a permission grant."""
+
+    expected_role: Literal["operator", "approver"] | None = None
+
+
+class RegisterRequest(CredentialsRequest):
+    """Create an operator account without client-selected privileges."""
+
+    password: str = Field(min_length=12, max_length=128)
+
+
+class RegistrationResponse(BaseModel):
+    """Generic acknowledgment; never discloses an existing username or session."""
+
+    status: Literal["pending_activation"] = "pending_activation"
+    message: str = (
+        "If this username is available, your operator account is awaiting activation. "
+        "Ask the workspace owner to activate it before signing in. "
+        "If you already have an account, sign in with your existing password."
+    )
 
 
 class AuthResponse(BaseModel):

@@ -1,3 +1,12 @@
+import type { MessageTone } from "./types";
+
+export function runFeedbackTone(status: string): MessageTone {
+  if (status === "FAILED") return "error";
+  if (status === "NEEDS_INPUT") return "warning";
+  if (status === "COMPLETED") return "success";
+  return "info";
+}
+
 export function planningFailure(code: string | null): string {
   const messages: Record<string, string> = {
     planner_provider_rate_limited:

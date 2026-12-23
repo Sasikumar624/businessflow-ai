@@ -3,6 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import type { SessionInfo } from "../lib/types";
+import { StatusMessage } from "./status-message";
+import { runFeedbackTone } from "../lib/workflow";
+import type { MessageTone } from "../lib/types";
 import type {
   Comparison,
   ImportBatch,
@@ -221,6 +224,7 @@ export function TemplatesPanel({
             e.preventDefault();
             setBusy(true);
             onError("");
+            setNotice("");
             try {
               const taskList = tasks
                 .split("\n")
@@ -351,7 +355,7 @@ export function TemplatesPanel({
           )}
         </form>
       )}
-      {notice && <p role="status">{notice}</p>}
+      {notice && <StatusMessage tone="success">{notice}</StatusMessage>}
     </section>
   );
 }
@@ -477,6 +481,7 @@ export function ImportsPanel({
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [messageTone, setMessageTone] = useState<MessageTone>("info");
   if (session.role !== "operator")
     return (
       <p className="panel">
@@ -486,6 +491,8 @@ export function ImportsPanel({
   async function action(operation: () => Promise<void>) {
     setBusy(true);
     onError("");
+    setMessage("");
+    setMessageTone("info");
     try {
       await operation();
     } catch (error) {
@@ -606,7 +613,7 @@ export function ImportsPanel({
           ))}
         </ul>
       )}
-      {message && <p role="status">{message}</p>}
+      {message && <StatusMessage tone={messageTone}>{message}</StatusMessage>}
       {batch && (
         <>
           <h3>{batch.filename}</h3>
@@ -657,7 +664,7 @@ export function ImportsPanel({
                         : "Ready for explicit planning"}
                 </p>
                 {row.errors.length > 0 && (
-                  <ul className="failure-code">
+                  <ul className="field-warning">
                     {row.errors.map((error) => (
                       <li key={error}>{error}</li>
                     ))}
@@ -752,6 +759,7 @@ export function ImportsPanel({
                           setMessage(
                             `Row ${row.row_number}: ${result.status.replaceAll("_", " ")}. Review its linked request.`,
                           );
+                          setMessageTone(runFeedbackTone(result.status));
                           setBatch(
                             await workspaceGet(
                               `/imports/${batch.id}`,

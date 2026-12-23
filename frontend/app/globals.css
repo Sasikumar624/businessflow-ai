@@ -131,8 +131,8 @@ button:disabled {
     color 150ms ease;
 }
 
-.text-button:hover,
-.refresh-button:hover {
+.text-button:not(:disabled):hover,
+.refresh-button:not(:disabled):hover {
   color: var(--brand-hover);
   background: var(--brand-soft);
 }
@@ -210,6 +210,37 @@ button:disabled {
   border-color: #bfe2cd;
   color: #245c3c;
   background: #eff8f2;
+}
+
+.message-info {
+  border-color: #cbdcf1;
+  color: #234c86;
+  background: #eff5ff;
+}
+
+.message-warning {
+  border-color: #f0dfb9;
+  color: #795a18;
+  background: #fff8e8;
+}
+
+.message-label {
+  font-weight: 700;
+}
+
+.message a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.text-button-neutral {
+  color: var(--text);
+}
+
+.text-button-neutral:not(:disabled):hover {
+  color: var(--ink);
+  background: #eceef5;
 }
 
 .panel,
@@ -375,6 +406,71 @@ button:disabled {
 .button-wide span {
   font-size: 18px;
   line-height: 1;
+}
+
+.auth-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.auth-actions > .button {
+  min-width: 0;
+}
+
+.auth-actions > .button:only-child {
+  grid-column: 1 / -1;
+}
+
+.staff-role-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.staff-role-tab {
+  min-width: 0;
+  min-height: 48px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--canvas);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.staff-role-tab[aria-selected="true"] {
+  border-color: var(--brand);
+  color: var(--brand-hover);
+  background: var(--brand-soft);
+}
+
+.staff-role-tab:not(:disabled):hover {
+  border-color: var(--brand);
+}
+
+.staff-role-tab:disabled {
+  opacity: 0.55;
+}
+
+.staff-sign-in-panel > p {
+  margin: 12px 0 20px;
+}
+
+.message-actions {
+  margin-top: 12px;
+}
+
+@media (max-width: 600px) {
+  .auth-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .workspace-grid {
@@ -715,21 +811,28 @@ button:disabled {
 }
 
 .status-waiting_approval,
-.status-queued,
-.status-planning,
-.status-executing {
+.status-needs_input {
   border-color: #f0dfb9;
   color: #795a18;
   background: #fff8e8;
 }
 
-.status-completed {
+.status-planning,
+.status-executing,
+.status-in_progress {
+  border-color: #cbdcf1;
+  color: #234c86;
+  background: #eff5ff;
+}
+
+.status-completed,
+.status-succeeded,
+.status-done {
   border-color: #c9e6d3;
   color: #246441;
   background: #eef8f1;
 }
 
-.status-needs_input,
 .status-failed {
   border-color: #f1d1cd;
   color: #8b3933;
@@ -737,9 +840,16 @@ button:disabled {
 }
 
 .status-rejected {
-  border-color: #f0e6de;
-  color: #86674c;
-  background: #f9f6f4;
+  border-color: #dedfeb;
+  color: #42465d;
+  background: #f6f7fc;
+}
+
+.field-warning,
+.panel .field-warning {
+  color: #795a18;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .failure-code {

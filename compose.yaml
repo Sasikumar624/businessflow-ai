@@ -1,0 +1,36 @@
+# Local app container using the hosted database and server-only credentials in .env.
+name: businessflow-local
+
+services:
+  app:
+    build: .
+    image: businessflow-ai:local
+    env_file:
+      - .env
+    environment:
+      APP_ENV: development
+      DATABASE_TARGET: hosted
+      PORT: "8000"
+    ports:
+      - "127.0.0.1:3000:8000"
+    # Hosted schema changes must be reviewed and authorized separately.
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --workers
+      - "1"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=5).close()"
+      interval: 10s
+      timeout: 6s
+      start_period: 30s
+      retries: 6
+    restart: unless-stopped

@@ -11,7 +11,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import AuthContext, get_auth_context, require_allowed_origin, require_csrf
-from app.api.schemas.auth import AuthResponse, LoginRequest, MeResponse
+from app.api.schemas.auth import (
+    AuthResponse,
+    LoginRequest,
+    MeResponse,
+    RegisterRequest,
+    RegistrationResponse,
+)
 from app.core.config import get_settings
 from app.core.errors import ApiError
 from app.core.rate_limit import WindowRateLimiter
@@ -25,6 +31,7 @@ from app.core.security import (
 )
 from app.db.models import User, UserSession
 from app.db.session import get_db_session
+from app.services.accounts import register_operator
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 DbSession = Annotated[AsyncSession, Depends(get_db_session)]
@@ -36,6 +43,7 @@ DUMMY_PASSWORD_HASH = PASSWORD_HASH.hash(secrets.token_urlsafe(32))
 
 LOGIN_LIMITER = WindowRateLimiter(limit=10, window_seconds=15 * 60)
 DEMO_LIMITER = WindowRateLimiter(limit=5, window_seconds=60 * 60)
+REGISTRATION_LIMITER = WindowRateLimiter(limit=5, window_seconds=60 * 60)
 
 
 def client_key(request: Request) -> str:
@@ -70,6 +78,24 @@ def session_response(session: UserSession, raw_token: str) -> AuthResponse:
     )
 
 
+@router.post("/register", response_model=RegistrationResponse, status_code=status.HTTP_202_ACCEPTED)
+async def register(
+    payload: RegisterRequest,
+    request: Request,
+    response: Response,
+    db: DbSession,
+) -> RegistrationResponse:
+    """Accept a bounded operator signup; the workspace owner must activate it."""
+    require_allowed_origin(request)
+    if not REGISTRATION_LIMITER.allow(client_key(request)):
+        raise ApiError(
+            429, "registration_rate_limited", "Too many account requests. Try again later."
+        )
+    await register_operator(db, payload.username, payload.password)
+    response.headers["Cache-Control"] = "no-store"
+    return RegistrationResponse()
+
+
 @router.post("/login", response_model=AuthResponse)
 async def login(
     payload: LoginRequest,
@@ -77,7 +103,7 @@ async def login(
     response: Response,
     db: DbSession,
 ) -> AuthResponse:
-    """Authenticate a pre-provisioned account and rotate to a new session token."""
+    """Authenticate an active account and rotate to a new session token."""
     require_allowed_origin(request)
     if not LOGIN_LIMITER.allow(client_key(request)):
         raise ApiError(429, "login_rate_limited", "Too many login attempts. Try again later.")
@@ -88,8 +114,20 @@ async def login(
         password_matches = PASSWORD_HASH.verify(payload.password, encoded_hash)
     except Exception:
         password_matches = False
-    if user is None or not user.is_active or not password_matches:
+    if user is None or not password_matches:
         raise ApiError(401, "invalid_credentials", "Username or password is incorrect.")
+    if payload.expected_role is not None and user.role != payload.expected_role:
+        raise ApiError(
+            403,
+            "login_role_mismatch",
+            "This account uses the other sign-in tab. Switch tabs and sign in again.",
+        )
+    if not user.is_active:
+        raise ApiError(
+            403,
+            "account_inactive",
+            "This account is not active. Ask the workspace owner for access.",
+        )
 
     previous_token = request.cookies.get(SESSION_COOKIE_NAME)
     if previous_token:

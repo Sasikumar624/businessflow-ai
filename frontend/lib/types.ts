@@ -1,4 +1,11 @@
-export type SessionRole = "operator" | "approver" | "demo";
+export type StaffRole = "operator" | "approver";
+export type SessionRole = StaffRole | "demo";
+export interface StaffCredentials {
+  username: string;
+  password: string;
+  expected_role: StaffRole;
+}
+export type MessageTone = "info" | "success" | "warning" | "error";
 export type RunMode = "replay" | "live" | "local";
 export type RunStatus =
   | "QUEUED"
@@ -201,4 +208,8 @@ export interface ApiErrorEnvelope {
     code?: string;
     message?: string;
   };
+}
+export interface RegistrationResponse {
+  status: "pending_activation";
+  message: string;
 }

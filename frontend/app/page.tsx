@@ -3,16 +3,22 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { PlanReview } from "../components/plan-review";
 import { CustomerIntake } from "../components/customer-intake";
-import { planningFailure } from "../lib/workflow";
+import { StaffAccess } from "../components/staff-access";
+import { StatusMessage } from "../components/status-message";
+import { planningFailure, runFeedbackTone } from "../lib/workflow";
 import { api, ApiError } from "../lib/api";
 import type {
   AuditEvent,
+  MessageTone,
   PlanPreview,
   RunReport,
   RunSummary,
   SessionInfo,
+  StaffCredentials,
+  StaffRole,
   CustomerIntake as Intake,
 } from "../lib/types";
 
@@ -89,6 +95,7 @@ function stepToolLabel(tool: string): string {
 }
 
 export default function HomePage() {
+  const router = useRouter();
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [csrfToken, setCsrfToken] = useState("");
   const [runs, setRuns] = useState<RunSummary[]>([]);
@@ -104,7 +111,14 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{
+    message: string;
+    tone: MessageTone;
+  } | null>(null);
+  const notify = useCallback((message: string, tone: MessageTone = "info") => {
+    setNotice(message ? { message, tone } : null);
+  }, []);
+  const [signingOut, setSigningOut] = useState(false);
   const [fixtureId, setFixtureId] = useState<FixtureId>("acme_onboarding");
   const [consentConfirmed, setConsentConfirmed] = useState(false);
   const [intake, setIntake] = useState<Intake>({
@@ -123,10 +137,15 @@ export default function HomePage() {
     correctionTarget?.sessionId === session?.session_id
       ? correctionTarget?.runId
       : undefined;
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  const [initialSignInRole, setInitialSignInRole] =
+    useState<StaffRole>("operator");
 
   const refreshDashboard = useCallback(async () => {
+    setInitialSignInRole(
+      new URLSearchParams(window.location.search).get("login") === "approver"
+        ? "approver"
+        : "operator",
+    );
     setLoading(true);
     setError("");
     try {
@@ -219,7 +238,7 @@ export default function HomePage() {
     setBusy(true);
     setError("");
     try {
-      await api.resumeRun(
+      const execution = await api.resumeRun(
         report.run_id,
         report.plan_version,
         report.plan_hash,
@@ -229,8 +248,11 @@ export default function HomePage() {
         loadReport(report.run_id),
         api.listRuns().then((history) => setRuns(history.items)),
       ]);
-      setNotice(
-        "Recovery request completed. The report reflects persisted execution evidence.",
+      notify(
+        execution.status === "COMPLETED"
+          ? "Recovery completed. The report reflects verified execution evidence."
+          : `Recovery request returned ${runStatusLabel(execution.status)}. Review the report before continuing.`,
+        runFeedbackTone(execution.status),
       );
     } catch (reason) {
       setError(errorMessage(reason));
@@ -243,18 +265,20 @@ export default function HomePage() {
     void Promise.resolve().then(refreshDashboard);
   }, [refreshDashboard]);
 
-  async function authenticate(
-    useDemo: boolean,
-    event?: FormEvent<HTMLFormElement>,
-  ) {
-    event?.preventDefault();
+  async function authenticate(credentials?: StaffCredentials) {
+    const useDemo = credentials === undefined;
+    let authenticated = false;
     setBusy(true);
     setError("");
-    setNotice("");
+    notify("");
     try {
-      const created = useDemo
-        ? await api.createDemoSession()
-        : await api.login(username, password);
+      const created = credentials
+        ? await api.login(
+            credentials.username,
+            credentials.password,
+            credentials.expected_role,
+          )
+        : await api.createDemoSession();
       setActivePlan(null);
       setApprovalCommitted(false);
       setActiveReport(null);
@@ -263,7 +287,6 @@ export default function HomePage() {
       setCsrfToken(created.csrf_token);
       setConsentConfirmed(false);
       setCorrectionConsent(false);
-      setPassword("");
       setIntake({
         company_name: "",
         contact_name: "",
@@ -275,16 +298,23 @@ export default function HomePage() {
       const current = await api.currentSession();
       setSession(current);
       setCsrfToken(current.csrf_token);
-      const history = await api.listRuns();
-      setRuns(history.items);
+      authenticated = true;
       const requestedRun = new URLSearchParams(window.location.search).get(
         "run",
       );
+      if (current.role === "approver" && !requestedRun) {
+        router.push("/workspace?view=approvals");
+        return;
+      }
+      const history = await api.listRuns();
+      setRuns(history.items);
       if (requestedRun && !useDemo) await loadReport(requestedRun);
-      setNotice(
+      notify(
         useDemo ? "Replay demo session started." : "You are signed in.",
+        "success",
       );
     } catch (reason) {
+      if (credentials && !authenticated) throw reason;
       setError(errorMessage(reason));
     } finally {
       setBusy(false);
@@ -293,9 +323,17 @@ export default function HomePage() {
 
   async function signOut() {
     setBusy(true);
+    setSigningOut(true);
     setError("");
+    notify("Signing out…");
     try {
-      await api.logout(csrfToken);
+      try {
+        await api.logout(csrfToken);
+      } catch (reason) {
+        // An expired/revoked session is already signed out on the server.
+        if (!(reason instanceof ApiError) || reason.status !== 401)
+          throw reason;
+      }
       setIntake({
         company_name: "",
         contact_name: "",
@@ -312,11 +350,14 @@ export default function HomePage() {
       setActivePlan(null);
       setApprovalCommitted(false);
       window.history.replaceState(null, "", "/");
-      setNotice("You have signed out.");
+      setInitialSignInRole("operator");
+      notify("You have signed out.", "success");
     } catch (reason) {
+      notify("");
       setError(errorMessage(reason));
     } finally {
       setBusy(false);
+      setSigningOut(false);
     }
   }
 
@@ -325,7 +366,7 @@ export default function HomePage() {
     if (!session?.can_create_runs || !consentConfirmed) return;
     setBusy(true);
     setError("");
-    setNotice("");
+    notify("");
     try {
       const created = correctingRun
         ? await api.replanFixture(correctingRun, fixtureId, csrfToken)
@@ -335,13 +376,14 @@ export default function HomePage() {
         setReadOnlyPlan(false);
         setApprovalCommitted(false);
       }
-      setNotice(
+      notify(
         created.status === "WAITING_APPROVAL"
           ? `Plan version ${created.plan_version} is ready for review. An independent approver can review this request from their own session.`
           : `Request saved. ${runStatusLabel(created.status)}. Check recent activity for the next step.`,
+        runFeedbackTone(created.status),
       );
       if (session.is_demo && created.status === "WAITING_APPROVAL") {
-        setNotice("Sample plan is ready. Open Review plan in recent activity.");
+        notify("Sample plan is ready. Open Review plan in recent activity.");
       }
       setCorrectionTarget(null);
       setConsentConfirmed(false);
@@ -357,7 +399,7 @@ export default function HomePage() {
   async function reviewPlan(runId: string, readOnly = false) {
     setBusy(true);
     setError("");
-    setNotice("");
+    notify("");
     try {
       const plan = await api.previewPlan(runId);
       if (activeReport?.run_id !== runId) {
@@ -405,7 +447,7 @@ export default function HomePage() {
       return;
     setBusy(true);
     setError("");
-    setNotice("");
+    notify("");
     try {
       const result = await api.submitCustomer(intake, csrfToken, correctingRun);
       setRuns((await api.listRuns()).items);
@@ -413,7 +455,7 @@ export default function HomePage() {
         setActivePlan(await api.previewPlan(result.run_id));
         setReadOnlyPlan(false);
         setApprovalCommitted(false);
-        setNotice(
+        notify(
           "Your customer plan is ready. Keep this operator session signed in and use a separate browser profile for the approver.",
         );
         setCorrectionTarget(null);
@@ -423,10 +465,11 @@ export default function HomePage() {
           sessionId: session.session_id,
           runId: result.run_id,
         });
-        setNotice(
+        notify(
           result.status === "NEEDS_INPUT"
             ? `Please complete or clarify: ${result.missing_fields.join(", ").replaceAll("_", " ")}.`
             : planningFailure(result.failure_code),
+          runFeedbackTone(result.status),
         );
         await loadReport(result.run_id);
       }
@@ -446,7 +489,7 @@ export default function HomePage() {
     if (!activePlan || !correctionConsent) return;
     setBusy(true);
     setError("");
-    setNotice("");
+    notify("");
     try {
       const result = await api.replanFixture(
         activePlan.run_id,
@@ -457,8 +500,9 @@ export default function HomePage() {
         setActivePlan(null);
         setCorrectionConsent(false);
         setRuns((await api.listRuns()).items);
-        setNotice(
+        notify(
           `Request updated. ${runStatusLabel(result.status)}. Check recent activity for the next step.`,
+          runFeedbackTone(result.status),
         );
         return;
       }
@@ -467,7 +511,7 @@ export default function HomePage() {
       setApprovalCommitted(false);
       setCorrectionConsent(false);
       setRuns((await api.listRuns()).items);
-      setNotice(
+      notify(
         `Plan updated to version ${updatedPlan.plan_version}. The previous plan digest is no longer current.`,
       );
     } catch (reason) {
@@ -484,7 +528,7 @@ export default function HomePage() {
     if (!activePlan) return;
     setBusy(true);
     setError("");
-    setNotice("");
+    notify("");
     try {
       if (decision === "reject") {
         await api.decideRun(
@@ -495,7 +539,7 @@ export default function HomePage() {
           csrfToken,
           rejectionReason,
         );
-        setNotice("Plan rejected. No business records were written.");
+        notify("Plan rejected. No business records were written.");
         setActivePlan(null);
         setRuns((await api.listRuns()).items);
       } else {
@@ -525,12 +569,13 @@ export default function HomePage() {
           csrfToken,
         );
         await loadReport(activePlan.run_id);
-        setNotice(
+        notify(
           execution.status === "COMPLETED"
             ? `Approval verified. Run completed with ${execution.receipt_count} execution receipts.`
             : execution.status === "FAILED"
               ? `Approval recorded, but execution failed (${execution.failure_code ?? "unknown error"}).`
               : `Approval recorded. Run status: ${execution.status}.`,
+          runFeedbackTone(execution.status),
         );
         setActivePlan(null);
         setApprovalCommitted(false);
@@ -579,7 +624,7 @@ export default function HomePage() {
             !loading && (
               <>
                 <a href="#employee-login">
-                  <span aria-hidden="true">&#8627;</span>Employee sign in
+                  <span aria-hidden="true">&#8627;</span>Staff sign in
                 </a>
                 <a href="#replay-demo">
                   <span aria-hidden="true">&#9655;</span>Replay demo
@@ -605,12 +650,12 @@ export default function HomePage() {
                 {session.is_demo ? "Replay demo" : session.role}
               </span>
               <button
-                className="text-button"
+                className="text-button text-button-neutral"
                 type="button"
                 onClick={() => void signOut()}
                 disabled={busy}
               >
-                Sign out
+                {signingOut ? "Signing out…" : "Sign out"}
               </button>
             </div>
           ) : (
@@ -625,7 +670,7 @@ export default function HomePage() {
             <p className="intro-copy">
               {session
                 ? "Prepare requests, review exact plans, and track results."
-                : "Sign in to your employee workspace or explore a synthetic onboarding request."}
+                : "Choose Employee or Approver sign in, or explore a synthetic onboarding request."}
             </p>
           </div>
           <div className="flow-art" aria-hidden="true">
@@ -667,19 +712,12 @@ export default function HomePage() {
         </details>
 
         {error && (
-          <div
-            className="message message-error"
-            role="alert"
-            id="workspace-error"
-            tabIndex={-1}
-          >
+          <StatusMessage tone="error" id="workspace-error">
             {error}
-          </div>
+          </StatusMessage>
         )}
-        {notice && (
-          <div className="message message-success" role="status">
-            {notice}
-          </div>
+        {notice && !error && (
+          <StatusMessage tone={notice.tone}>{notice.message}</StatusMessage>
         )}
 
         {loading ? (
@@ -688,48 +726,15 @@ export default function HomePage() {
           </section>
         ) : !session ? (
           <section className="login-grid">
-            <div className="panel login-panel" id="employee-login">
-              <div className="panel-kicker">PRIVATE WORKSPACE</div>
-              <h2>Employee sign in</h2>
-              <p>
-                Use the account your administrator provided. Operators prepare
-                requests. Approvers review operator plans and record a decision.
-              </p>
-              <form
-                className="stack-form"
-                onSubmit={(event) => void authenticate(false, event)}
-              >
-                <label htmlFor="username">Username</label>
-                <input
-                  id="username"
-                  name="username"
-                  autoComplete="username"
-                  required
-                  minLength={3}
-                  maxLength={64}
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                />
-                <label htmlFor="password">Password</label>
-                <input
-                  id="password"
-                  name="password"
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                  maxLength={128}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-                <button
-                  className="button button-primary button-wide"
-                  type="submit"
-                  disabled={busy}
-                >
-                  {busy ? "Signing in…" : "Sign in securely"}
-                </button>
-              </form>
-            </div>
+            <StaffAccess
+              initialRole={initialSignInRole}
+              busy={busy}
+              onSignIn={authenticate}
+              onClearFeedback={() => {
+                setError("");
+                notify("");
+              }}
+            />
 
             <div className="panel demo-panel" id="replay-demo">
               <div className="panel-kicker">REPLAY SANDBOX</div>
@@ -747,7 +752,7 @@ export default function HomePage() {
                 className="button button-secondary button-wide"
                 type="button"
                 disabled={busy}
-                onClick={() => void authenticate(true)}
+                onClick={() => void authenticate()}
               >
                 {busy ? "Starting session…" : "Open replay demo"}
                 <span aria-hidden="true">→</span>

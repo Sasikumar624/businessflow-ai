@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 
 from app.api.routers import auth as auth_router
 from app.core.config import Settings
+from app.core.rate_limit import WindowRateLimiter
 from app.core.security import SESSION_COOKIE_NAME, create_session_token, hash_session_token
 from app.db.models import User, UserSession
 from app.db.session import database
@@ -19,6 +20,13 @@ from tests.conftest import TEST_ORIGIN, run_db
 
 SYNTHETIC_PASSWORD = "Synthetic-Account-Password-2026"
 PASSWORD_HASH = PasswordHash.recommended()
+
+
+@pytest.fixture(autouse=True)
+def isolated_auth_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Do not let other tests consume this case's authentication attempt budget."""
+    monkeypatch.setattr(auth_router, "LOGIN_LIMITER", WindowRateLimiter(10, 900))
+    monkeypatch.setattr(auth_router, "DEMO_LIMITER", WindowRateLimiter(5, 3600))
 
 
 @pytest.fixture(params=["operator", "approver"])
@@ -104,6 +112,83 @@ def test_login_rejects_client_supplied_role(private_user, client: TestClient) ->
     assert response.status_code == 422
     assert "set-cookie" not in response.headers
     assert client.get("/api/v1/auth/me").status_code == 401
+
+
+def test_matching_sign_in_tab_uses_stored_role(private_user, client: TestClient) -> None:
+    username, password, role, _ = private_user
+    response = client.post(
+        "/api/v1/auth/login",
+        headers={"Origin": TEST_ORIGIN},
+        json={"username": username, "password": password, "expected_role": role},
+    )
+    assert response.status_code == 200
+    assert response.json()["role"] == role
+    assert client.get("/api/v1/auth/me").json()["can_approve"] == (role == "approver")
+
+
+def test_wrong_tab_does_not_create_or_revoke_session(private_user, client: TestClient) -> None:
+    username, password, role, user_id = private_user
+    credentials = {"username": username, "password": password}
+    original = client.post("/api/v1/auth/login", headers={"Origin": TEST_ORIGIN}, json=credentials)
+    assert original.status_code == 200
+    token = client.cookies.get(SESSION_COOKIE_NAME)
+    other_role = "approver" if role == "operator" else "operator"
+    for supplied_password, expected in (("incorrect-password", 401), (password, 403)):
+        response = client.post(
+            "/api/v1/auth/login",
+            headers={"Origin": TEST_ORIGIN},
+            json={**credentials, "password": supplied_password, "expected_role": other_role},
+        )
+        assert response.status_code == expected
+        assert response.json()["error"]["code"] == (
+            "invalid_credentials" if expected == 401 else "login_role_mismatch"
+        )
+        assert "set-cookie" not in response.headers
+    assert client.cookies.get(SESSION_COOKIE_NAME) == token
+    assert client.get("/api/v1/auth/me").json()["role"] == role
+
+    async def inspect() -> None:
+        async with database.session_factory() as db:
+            sessions = list(
+                await db.scalars(select(UserSession).where(UserSession.user_id == user_id))
+            )
+            assert len(sessions) == 1
+            assert sessions[0].revoked_at is None
+
+    run_db(inspect())
+
+
+@pytest.mark.parametrize("expected_role", ["demo", "admin", "", 1])
+def test_invalid_sign_in_tab_is_rejected(private_user, client: TestClient, expected_role) -> None:
+    username, password, _, _ = private_user
+    response = client.post(
+        "/api/v1/auth/login",
+        headers={"Origin": TEST_ORIGIN},
+        json={"username": username, "password": password, "expected_role": expected_role},
+    )
+    assert response.status_code == 422
+    assert "set-cookie" not in response.headers
+
+
+def test_correct_tab_does_not_activate_account(private_user, client: TestClient) -> None:
+    username, password, role, user_id = private_user
+
+    async def deactivate() -> None:
+        async with database.session_factory() as db:
+            user = await db.get(User, user_id)
+            assert user is not None
+            user.is_active = False
+            await db.commit()
+
+    run_db(deactivate())
+    response = client.post(
+        "/api/v1/auth/login",
+        headers={"Origin": TEST_ORIGIN},
+        json={"username": username, "password": password, "expected_role": role},
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "account_inactive"
+    assert "set-cookie" not in response.headers
 
 
 def test_demo_session_isolated_replay_with_simulated_approval(client: TestClient) -> None:

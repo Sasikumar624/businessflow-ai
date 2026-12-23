@@ -6,6 +6,50 @@ customer/CRM records and saves a welcome-email draft. Email delivery is disabled
 
 ## Complete an onboarding request
 
+### Choose the right sign-in tab
+
+Choose **Employee / Operator** to prepare onboarding requests, or **Approver** to
+review plans. The workspace owner assigns the account role; selecting a tab never
+changes permissions. If correct credentials are entered under the wrong tab, an
+amber message offers the correct sign-in option. Switch tabs and enter the password
+again. Wrong passwords remain generic errors and an unsuccessful attempt does not
+replace an existing signed-in session.
+
+Employee sign-in opens the onboarding dashboard. Approver sign-in opens the
+approval queue, unless you opened a specific request link: that request remains
+the destination. The queue's signed-out link preselects Approver. Use separate
+browser profiles when testing both roles; one profile holds one active session.
+An already signed-in account stays signed in when you reload the page.
+
+The tabs support Left/Right arrows and Home/End, followed by Tab to enter the form.
+Create account is available only under Employee. Approvers should contact the
+workspace owner for access.
+
+### Create an operator account
+
+On the signed-out dashboard, select **Employee / Operator**, then **Create account**. Choose a username
+(3–64 letters, numbers, dots, underscores or hyphens) and a password of 12–128
+characters, then confirm the password. Password spaces are significant. The
+response is deliberately generic if a username already exists; signup never
+replaces an existing password or changes a role.
+
+New accounts wait for activation. Share your username with the workspace owner;
+do not share your password. The owner reviews who should have access and runs
+this command from the repository root, replacing `chosen.username`:
+
+```powershell
+docker compose exec app python -m app.cli activate-operator --username chosen.username
+```
+
+After activation, select **Back to sign in** and use your credentials. An operator
+can prepare requests but cannot approve them. Approvers remain separately
+provisioned by the owner. Registration has no role selector, automatic activation, email
+verification/delivery or password recovery in this release. Activation allows the
+configured private planner mode, including quota-limited live inference when
+enabled; signup itself makes no model call or customer/CRM/draft write.
+
+### Use your active account
+
 1. Sign in with an **operator** account. Private ownership now follows your active
    account across logins; use a current authenticated session to access it.
 2. Check the processing mode. **Replay** offers two fixed fictional customers;

@@ -11,6 +11,8 @@ import type {
   RunReport,
   AuditEvent,
   SessionInfo,
+  RegistrationResponse,
+  StaffRole,
 } from "./types";
 
 function apiBaseUrl(): string {
@@ -82,6 +84,14 @@ function isSessionInfo(value: unknown): value is SessionInfo {
     typeof value.can_approve === "boolean" &&
     "can_use_live" in value &&
     typeof value.can_use_live === "boolean"
+  );
+}
+
+function isRegistrationResponse(value: unknown): value is RegistrationResponse {
+  return (
+    isRecord(value) &&
+    value.status === "pending_activation" &&
+    typeof value.message === "string"
   );
 }
 
@@ -353,6 +363,11 @@ export async function requestJson<T>(
 }
 
 export const api = {
+  register: (username: string, password: string) =>
+    requestJson("/api/v1/auth/register", isRegistrationResponse, {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
   submitCustomer: (intake: CustomerIntake, csrfToken: string, runId?: string) =>
     requestJson(
       runId
@@ -374,10 +389,10 @@ export const api = {
   currentSession: () => requestJson("/api/v1/auth/me", isSessionInfo),
   createDemoSession: () =>
     requestJson("/api/v1/auth/demo", isAuthResponse, { method: "POST" }),
-  login: (username: string, password: string) =>
+  login: (username: string, password: string, expectedRole?: StaffRole) =>
     requestJson("/api/v1/auth/login", isAuthResponse, {
       method: "POST",
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, expected_role: expectedRole }),
     }),
   logout: (csrfToken: string) =>
     requestJson<void>("/api/v1/auth/logout", (_value): _value is void => true, {

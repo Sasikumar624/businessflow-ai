@@ -26,3 +26,46 @@ Start setup with the approved guide and `.env.example`. Keep credentials in the
 ignored root `.env`, use a separate isolated test database, and never enable
 billing. Hosted migrations, commits, pushes and deployments need separate owner
 authorization. No secrets belong in frontend environment variables or source.
+
+## Run Docker with your hosted database
+
+Keep server credentials in the ignored root `.env`. Compose loads it at runtime;
+never put actual API keys or hosted connection strings in compose.yaml. Configure
+DATABASE_TARGET=hosted, DATABASE_URL with TLS, LLM_MODE=live,
+LLM_LIVE_ENABLED=true and GROQ_API_KEY only within verified free entitlement.
+Compose uses development HTTP cookies for its loopback-only local URL.
+
+```powershell
+cd E:\businessflow-ai
+docker compose up -d --build --wait
+docker compose ps
+```
+
+Open http://127.0.0.1:3000 or http://127.0.0.1:3000/workspace. The single app
+container serves both frontend and backend and connects to your hosted database.
+Use the explicit IPv4 address to avoid a separate IPv6 localhost development server.
+Choose **Employee / Operator** or **Approver**, then use your existing hosted
+private account. Employees enter the onboarding dashboard; approvers enter the
+approval queue. A specific request link takes priority. Live inference requires an
+operator session and remains bounded by the existing free-only quotas.
+
+New operators can select **Create account** on the signed-out dashboard. Accounts
+remain inactive until the workspace owner reviews access and activates the exact
+username. See the [account registration walkthrough](docs/user-guide.md) for the
+activation command. Registration never grants approver permissions or a session;
+no email is sent. Existing accounts continue to sign in normally.
+
+Startup does not run hosted migrations or checkpoint setup. The hosted schema must
+already match this source (`0006_customer_workspace`) and contain checkpoint tables.
+If readiness fails, inspect `docker compose logs --tail 100 app`; hosted schema
+changes need separate owner authorization. On 2026-12-22 the owner approved migration `0006_customer_workspace`; it was
+applied successfully and the local Docker app reported healthy against the hosted
+database. This verifies connectivity/schema readiness, not a new live model call
+or an end-to-end approved workflow.
+
+For subsequent starts use `docker compose up -d --wait`. After `.env` changes use
+`docker compose up -d --force-recreate --wait`; a simple restart does not reload
+container environment variables. Stop with `docker compose stop`. No hosted data
+is deleted by these commands. The prior local database container is stopped and
+its volume retained; an orphan warning is expected until separately cleaned up.
+This configuration serves the app locally and does not deploy it to hosting.
