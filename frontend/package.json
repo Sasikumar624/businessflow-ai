@@ -4,10 +4,16 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "sync:samples": "node scripts/sync-replay-samples.cjs",
+    "predev": "npm run sync:samples",
+    "prebuild": "npm run sync:samples",
+    "pretypecheck": "npm run sync:samples",
+    "pretest:contracts": "npm run sync:samples",
     "dev": "next dev",
     "build": "next build",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
+    "test:contracts": "node tests/contracts.cjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

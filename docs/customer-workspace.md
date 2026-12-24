@@ -1,5 +1,13 @@
 # Customer workspace
 
+2026-12-24 source update: the working tree now includes saved-intake correction,
+owner-bound intake submission identities, retained editors with stale-revision
+protection, and complete template task editing. See the dated evidence in
+[sprint](sprint.md). Rendered interaction acceptance remains incomplete.
+The required application schema is still `0006_customer_workspace`; the owner-approved
+hosted migration recorded on 2026-12-22 is historical schema evidence, not proof
+that this working tree is deployed. The status paragraph below records the earlier review.
+
 Status on 2026-12-22: local implementation and automated checks pass. Rendered
 desktop/mobile acceptance, new live-model acceptance, remote CI, hosted migration and deployment remain
 unverified. Local container verification passes.
@@ -51,6 +59,21 @@ accessibility compliance or visual acceptance.
 
 Email remains **draft only**. There is no SMTP integration, real CRM connection,
 automatic email sending, merge, bulk approval or automatic bulk inference.
+
+Refresh and filters retain unsent editor values. Navigation/discard asks before
+discarding them; changing customer creates a separate editor. A changed saved
+revision blocks an older profile/task edit until it is discarded and reviewed again.
+For intake, retry unchanged content with its existing submission identity after
+an uncertain response. Use **Start a deliberately new request** for a new identity.
+Only the identifier is retained in session storage; entered customer values are not.
+Legacy API callers must send `submission_id` themselves to obtain retry deduplication.
+
+For an eligible live Needs information request, open its report to load saved
+intake and correction. Contact/instruction changes preserve the original template,
+profile, checklist and actions and require fresh synthetic/consent confirmation.
+Rejected requests stay terminal. A partially executed request must use authorized
+recovery rather than correction. A verified customer step can coexist with a failed
+CRM step; Unknown means the available evidence does not establish the effect.
 
 ## CSV procedure
 

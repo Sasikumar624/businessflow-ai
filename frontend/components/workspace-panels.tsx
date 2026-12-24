@@ -11,6 +11,7 @@ import type {
   ImportBatch,
   ImportRow,
   Template,
+  Task,
 } from "../lib/workspace";
 import {
   array,
@@ -167,7 +168,9 @@ export function TemplatesPanel({
   const [instructions, setInstructions] = useState("");
   const [crm, setCrm] = useState(true);
   const [draft, setDraft] = useState(true);
-  const [tasks, setTasks] = useState("");
+  const [tasks, setTasks] = useState<
+    Omit<Task, "id" | "revision" | "overdue">[]
+  >([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   function edit(template: Template) {
@@ -181,8 +184,17 @@ export function TemplatesPanel({
     setInstructions(template.definition.instructions);
     setCrm(template.definition.actions.includes("upsert_crm"));
     setDraft(template.definition.actions.includes("draft_welcome_email"));
-    setTasks(template.definition.tasks.map((t) => t.title).join("\n"));
+    setTasks(template.definition.tasks.map((task) => ({ ...task })));
     setNotice("");
+  }
+  function resetEditor() {
+    setEditing(null);
+    setName("");
+    setDescription("");
+    setInstructions("");
+    setCrm(true);
+    setDraft(true);
+    setTasks([]);
   }
   return (
     <section className="panel">
@@ -226,11 +238,7 @@ export function TemplatesPanel({
             onError("");
             setNotice("");
             try {
-              const taskList = tasks
-                .split("\n")
-                .map((t) => t.trim())
-                .filter(Boolean);
-              if (taskList.length > 20)
+              if (tasks.length > 20)
                 throw new Error(
                   "A template supports at most 20 checklist tasks.",
                 );
@@ -245,13 +253,7 @@ export function TemplatesPanel({
                   ...(crm ? ["upsert_crm"] : []),
                   ...(draft ? ["draft_welcome_email"] : []),
                 ],
-                tasks: taskList.map((title) => ({
-                  title,
-                  description: "",
-                  due_date: null,
-                  status: "TODO",
-                  completion_note: "",
-                })),
+                tasks,
               };
               const saved = await workspacePost(
                 editing && !editing.builtin
@@ -264,8 +266,7 @@ export function TemplatesPanel({
               setNotice(
                 `Saved ${saved.definition.name}, version ${saved.version}. Existing requests are unchanged.`,
               );
-              setEditing(null);
-              setName("");
+              resetEditor();
               onSaved();
             } catch (error) {
               onError(
@@ -328,16 +329,99 @@ export function TemplatesPanel({
               Prepare welcome email draft
             </label>
           </fieldset>
-          <label htmlFor="template-tasks">
-            Initial checklist task titles, one per line (maximum 20)
-          </label>
-          <textarea
-            id="template-tasks"
-            rows={4}
-            maxLength={2400}
-            value={tasks}
-            onChange={(e) => setTasks(e.target.value)}
-          />
+          <fieldset disabled={busy}>
+            <legend>Initial checklist tasks (maximum 20)</legend>
+            {tasks.map((task, index) => (
+              <fieldset key={index}>
+                <legend>Task {index + 1}</legend>
+                {(
+                  [
+                    "title",
+                    "description",
+                    "due_date",
+                    "status",
+                    "completion_note",
+                  ] as const
+                ).map((field) => (
+                  <label key={field}>
+                    {field.replaceAll("_", " ")}
+                    {field === "status" ? (
+                      <select
+                        value={task.status}
+                        onChange={(e) =>
+                          setTasks((current) =>
+                            current.map((item, i) =>
+                              i === index
+                                ? { ...item, status: e.target.value }
+                                : item,
+                            ),
+                          )
+                        }
+                      >
+                        {["TODO", "IN_PROGRESS", "DONE"].map((value) => (
+                          <option key={value}>{value}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type={field === "due_date" ? "date" : "text"}
+                        required={
+                          field === "title" ||
+                          (field === "completion_note" &&
+                            task.status === "DONE")
+                        }
+                        maxLength={field === "title" ? 120 : 2000}
+                        value={task[field] ?? ""}
+                        onChange={(e) =>
+                          setTasks((current) =>
+                            current.map((item, i) =>
+                              i === index
+                                ? {
+                                    ...item,
+                                    [field]:
+                                      field === "due_date"
+                                        ? e.target.value || null
+                                        : e.target.value,
+                                  }
+                                : item,
+                            ),
+                          )
+                        }
+                      />
+                    )}
+                  </label>
+                ))}
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() =>
+                    setTasks((current) => current.filter((_, i) => i !== index))
+                  }
+                >
+                  Remove task {index + 1}
+                </button>
+              </fieldset>
+            ))}
+            <button
+              type="button"
+              className="button button-secondary"
+              disabled={tasks.length >= 20}
+              onClick={() =>
+                setTasks((current) => [
+                  ...current,
+                  {
+                    title: "",
+                    description: "",
+                    due_date: null,
+                    status: "TODO",
+                    completion_note: "",
+                  },
+                ])
+              }
+            >
+              Add checklist task
+            </button>
+          </fieldset>
           <button className="button button-primary" disabled={busy}>
             {busy ? "Saving…" : "Save template configuration"}
           </button>
@@ -345,10 +429,8 @@ export function TemplatesPanel({
             <button
               className="text-button"
               type="button"
-              onClick={() => {
-                setEditing(null);
-                setName("");
-              }}
+              disabled={busy}
+              onClick={resetEditor}
             >
               Cancel editing
             </button>

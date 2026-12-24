@@ -1,5 +1,14 @@
 # D9.3 — Existing-service deployment procedure
 
+2026-12-24 handoff correction: the candidate and CI observations below are historical.
+Observed local HEAD is `a7e4f6c`, with uncommitted review changes described in
+[sprint](sprint.md). Select and verify a new exact candidate before any future rollout;
+the commands below do not authorize deployment of an older revision. Application
+schema requirement is `0006_customer_workspace`; the owner-approved hosted migration
+was recorded on 2026-12-22. No new hosted schema/configuration or deployment was
+performed for this review batch. Current remote CI, free-plan entitlement and
+deployed-image parity remain unverified. D9.3 stays IN_PROGRESS.
+
 Status: IN_PROGRESS; hosted configuration and deployment are not yet verified.
 Prepared 2026-12-18; deployment target updated 2026-12-21.
 This procedure updates the existing service; it does not create a new paid resource.

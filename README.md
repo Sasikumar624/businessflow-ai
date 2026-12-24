@@ -20,12 +20,21 @@ real CRM/email integration.
 - [Workspace features, migration and test evidence](docs/customer-workspace.md)
 - [Progress and open gates](docs/sprint.md)
 - [Locked dependencies and CI](docs/ci.md)
+- [Architecture](docs/architecture.md) and [interview notes](docs/interview.md)
+- [Review implementation status](docs/project-review-and-improvement-plan.md)
 - [Deployment](docs/deployment.md) and [hosted handoff](docs/hosting-handoff.md)
 
 Start setup with the approved guide and `.env.example`. Keep credentials in the
 ignored root `.env`, use a separate isolated test database, and never enable
 billing. Hosted migrations, commits, pushes and deployments need separate owner
 authorization. No secrets belong in frontend environment variables or source.
+
+The 2026-12-24 correctness batch is partially implemented with automated evidence;
+the full review plan and release remain incomplete. From `frontend`, run
+`npm.cmd run test:contracts` for offline component-handler contracts. These checks
+are also configured in CI; no current remote CI pass is claimed. `npm.cmd run sync:samples`
+regenerates the public sample summaries from the authoritative backend fixtures;
+dev, build, typecheck and contract-test scripts run it automatically.
 
 ## Run Docker with your hosted database
 

@@ -269,3 +269,8 @@ Final browser review was blocked: browser host unavailable; after native Chrome
 selection, Reload was rejected with "Computer Use was not approved to use Google
 Chrome." No workaround input attempted, and no new rendered/browser-keyboard
 success claimed. Local app remains healthy with the new build; Ctrl+F5 loads it.
+
+
+## 2026-12-24 review-plan follow-up
+
+The owner-authorized initial correctness batch and actual 165-test, frontend, packaging and browser-blocker evidence are recorded in [sprint](../sprint.md#review-plan-correctness-batch--2026-12-24). The review plan, D9.3 and release remain incomplete. This is a dated follow-up, not completion of the earlier hosting milestone. No new live inference, hosted mutation, email, billing, commit, push or deployment occurred.

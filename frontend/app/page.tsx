@@ -6,10 +6,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PlanReview } from "../components/plan-review";
 import { CustomerIntake } from "../components/customer-intake";
+import { ClarificationForm } from "../components/clarification-form";
 import { StaffAccess } from "../components/staff-access";
 import { StatusMessage } from "../components/status-message";
 import { planningFailure, runFeedbackTone } from "../lib/workflow";
 import { api, ApiError } from "../lib/api";
+import { replaySamples as fixtureOptions } from "../lib/replay-samples";
+import type { FixtureId } from "../lib/replay-samples";
 import type {
   AuditEvent,
   MessageTone,
@@ -21,28 +24,6 @@ import type {
   StaffRole,
   CustomerIntake as Intake,
 } from "../lib/types";
-
-type FixtureId = "acme_onboarding" | "northstar_onboarding";
-
-const fixtureOptions: {
-  id: FixtureId;
-  company: string;
-  contact: string;
-  email: string;
-}[] = [
-  {
-    id: "acme_onboarding",
-    company: "Acme Ltd",
-    contact: "Priya Sharma",
-    email: "priya@acme.test",
-  },
-  {
-    id: "northstar_onboarding",
-    company: "Northstar Labs",
-    contact: "Jordan Lee",
-    email: "jordan@northstar.test",
-  },
-];
 
 function errorMessage(error: unknown): string {
   return error instanceof Error
@@ -81,6 +62,7 @@ function stepStatusLabel(status: string): string {
     IN_PROGRESS: "In progress",
     SUCCEEDED: "Complete",
     FAILED: "Failed",
+    UNKNOWN: "Effect unconfirmed; inspect before recovery",
   };
   return labels[status] ?? status.toLowerCase().replaceAll("_", " ");
 }
@@ -681,34 +663,86 @@ export default function HomePage() {
         </section>
 
         <details className="panel workflow-guide">
-          <summary>How onboarding works</summary>
-          <ol>
-            <li>
-              <strong>Operator enters a request.</strong> Replay selects a fixed
-              fictional customer. An enabled private live session accepts your
-              own synthetic details.
-            </li>
-            <li>
-              <strong>Review the proposal.</strong> Check the customer details
-              and welcome-email subject/body. A plan alone creates no business
-              records.
-            </li>
-            <li>
-              <strong>A separate person approves.</strong> Use another browser
-              profile or an incognito window for the approver. Private requests
-              remain owned by the operator account across sign-ins.
-            </li>
-            <li>
-              <strong>Inspect the result.</strong> After exact-plan approval,
-              sandbox tools create the records and save a draft. The report
-              verifies what actually happened.
-            </li>
-          </ol>
-          <p>
-            <strong>Email delivery is disabled.</strong> A welcome-email draft
-            is saved for review. This project never sends emails or connects to
-            a real CRM.
-          </p>
+          <summary>
+            <span className="workflow-guide-heading">
+              <span className="workflow-guide-title">How onboarding works</span>
+              <span className="workflow-guide-description">
+                A clear path from customer request to verified results.
+              </span>
+            </span>
+          </summary>
+          <div className="workflow-guide-content">
+            <p className="workflow-guide-intro">
+              Staff prepare a proposal. An independent approver reviews the
+              exact plan before any business records change.
+            </p>
+            <ol className="workflow-guide-steps" role="list">
+              <li>
+                <span className="workflow-guide-number" aria-hidden="true">
+                  1
+                </span>
+                <div>
+                  <strong>Prepare a request</strong>
+                  <p>
+                    Enter fictional customer details and confirm processing
+                    consent.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <span className="workflow-guide-number" aria-hidden="true">
+                  2
+                </span>
+                <div>
+                  <strong>Review the proposal</strong>
+                  <p>
+                    Check the customer details and every proposed action,
+                    including any email draft.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <span className="workflow-guide-number" aria-hidden="true">
+                  3
+                </span>
+                <div>
+                  <strong>Approve the exact plan</strong>
+                  <p>
+                    An independent approver reviews the saved proposal and
+                    approves or rejects it.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <span className="workflow-guide-number" aria-hidden="true">
+                  4
+                </span>
+                <div>
+                  <strong>Check the results</strong>
+                  <p>
+                    After approval, the requested sandbox actions run. Review
+                    verified effects and any steps that need attention.
+                  </p>
+                </div>
+              </li>
+            </ol>
+            <div className="workflow-guide-notes">
+              <div>
+                <strong>Exploring the replay demo?</strong>
+                <p>
+                  Choose a saved example and inspect its proposal. Replay uses
+                  no live AI and does not offer staff approval or execution.
+                </p>
+              </div>
+              <div>
+                <strong>Email stays draft only</strong>
+                <p>
+                  Email drafts are saved for review. No email is sent, and no
+                  real CRM is connected.
+                </p>
+              </div>
+            </div>
+          </div>
         </details>
 
         {error && (
@@ -981,23 +1015,25 @@ export default function HomePage() {
                       onReport={() => void loadReport(run.run_id)}
                       onCorrect={
                         session.can_create_runs && run.status === "NEEDS_INPUT"
-                          ? () => {
-                              setCorrectionTarget({
-                                sessionId: session.session_id,
-                                runId: run.run_id,
-                              });
-                              setConsentConfirmed(false);
-                              setActivePlan(null);
-                              setActiveReport(null);
-                              window.history.replaceState(null, "", "/");
-                              document
-                                .getElementById(
-                                  session.mode === "live"
-                                    ? "company-name"
-                                    : "fixture",
-                                )
-                                ?.focus();
-                            }
+                          ? session.mode === "live"
+                            ? () => void loadReport(run.run_id)
+                            : () => {
+                                setCorrectionTarget({
+                                  sessionId: session.session_id,
+                                  runId: run.run_id,
+                                });
+                                setConsentConfirmed(false);
+                                setActivePlan(null);
+                                setActiveReport(null);
+                                window.history.replaceState(null, "", "/");
+                                document
+                                  .getElementById(
+                                    session.mode === "live"
+                                      ? "company-name"
+                                      : "fixture",
+                                  )
+                                  ?.focus();
+                              }
                           : undefined
                       }
                       isReviewing={activePlan?.run_id === run.run_id}
@@ -1088,7 +1124,7 @@ export default function HomePage() {
                     {activeReport.verification_passed
                       ? "Verification passed"
                       : activeReport.status === "FAILED"
-                        ? "Verification failed"
+                        ? "Request stopped; inspect step evidence"
                         : "Verification pending"}
                   </p>
                   <dl
@@ -1129,6 +1165,21 @@ export default function HomePage() {
                       {planningFailure(activeReport.failure_code)}
                     </p>
                   )}
+                  {activeReport.mode === "live" &&
+                    (activeReport.status === "NEEDS_INPUT" ||
+                      (activeReport.status === "FAILED" &&
+                        activeReport.receipt_count === 0)) && (
+                      <ClarificationForm
+                        key={`${activeReport.run_id}-${activeReport.status}`}
+                        runId={activeReport.run_id}
+                        session={session}
+                        onCorrected={async () => {
+                          await loadReport(activeReport.run_id);
+                          const history = await api.listRuns();
+                          setRuns(history.items);
+                        }}
+                      />
+                    )}
                   {activeReport.status === "WAITING_APPROVAL" && (
                     <button
                       type="button"

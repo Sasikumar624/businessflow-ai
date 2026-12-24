@@ -165,9 +165,74 @@ def test_crash_after_committed_customer_resumes_from_receipt_without_duplicate()
     try:
         with pytest.raises(RuntimeError, match="simulated process exit"):
             run_db(_execute_fixture_with_factory(fixture, client_factory))
+        run_db(_assert_partial_customer_report(fixture))
         run_db(_expire_fixture_lease(fixture))
         report = run_db(_recover_and_verify_fixture(fixture))
         assert report == ("COMPLETED", 1, 1, 1, "SUCCEEDED", 2, True, True)
+    finally:
+        run_db(_remove_execution_fixture(fixture))
+
+
+async def _assert_partial_customer_report(fixture: ExecutionFixture) -> None:
+    """A crash after customer commit must not hide that verified partial effect."""
+    async with database.session_factory() as session:
+        report = await verify_and_report_run(
+            session,
+            run_id=fixture.run_id,
+            actor_session_id=fixture.approver_session_id,
+            finalize=False,
+        )
+        assert not report.verification_passed
+        assert report.customers_created == 1
+        assert report.crm_records_written == report.email_drafts_created == 0
+        assert [step["state"] for step in report.steps] == ["SUCCEEDED", "IN_PROGRESS", "PENDING"]
+        receipt = report.steps[0]["receipt"]
+        assert isinstance(receipt, dict) and receipt["verified"] is True
+        customer = await session.get(Customer, receipt["record_id"])
+        assert customer is not None
+        customer.contact_name = "Mismatched synthetic contact"
+        await session.flush()
+        mismatched = await verify_and_report_run(
+            session,
+            run_id=fixture.run_id,
+            actor_session_id=fixture.approver_session_id,
+            finalize=False,
+        )
+        assert mismatched.customers_created == 0
+        assert mismatched.steps[0]["state"] == "FAILED"
+        await session.rollback()
+
+
+def test_failed_crm_keeps_customer_verified_and_recovery_reuses_receipt() -> None:
+    fixture = run_db(
+        _seed_execution_fixture(approved=True, with_claim=False, run_status="WAITING_APPROVAL")
+    )
+
+    class DeniedCrmClient(McpToolClient):
+        async def call_tool(self, name: str, arguments: dict[str, str]):
+            if name == "upsert_crm":
+                raise McpToolCallError("plan_arguments_mismatch")
+            return await super().call_tool(name, arguments)
+
+    async def assert_failure() -> None:
+        async with database.session_factory() as session:
+            report = await verify_and_report_run(
+                session,
+                run_id=fixture.run_id,
+                actor_session_id=fixture.approver_session_id,
+                finalize=False,
+            )
+            assert report.status == "FAILED" and not report.verification_passed
+            assert report.customers_created == 1 and report.crm_records_written == 0
+            assert [step["state"] for step in report.steps] == ["SUCCEEDED", "FAILED", "PENDING"]
+            assert report.steps[0]["receipt"]["verified"] is True
+
+    try:
+        run_db(_execute_fixture_with_factory(fixture, DeniedCrmClient))
+        run_db(assert_failure())
+        run_db(_expire_fixture_lease(fixture))
+        report = run_db(_recover_and_verify_fixture(fixture))
+        assert report[:4] == ("COMPLETED", 1, 1, 1)
     finally:
         run_db(_remove_execution_fixture(fixture))
 

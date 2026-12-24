@@ -36,6 +36,7 @@ from app.schemas.workspace import (
     WorkspaceContext,
 )
 from app.schemas.workspace_intake import WorkspaceIntake
+from app.services.intake_submissions import reserve_intake
 from app.services.ownership import owned_run
 from app.services.runs import (
     RunStateConflictError,
@@ -72,7 +73,12 @@ async def version_template(
 
 
 async def plan_intake(
-    payload: WorkspaceIntake, actor: UserSession, db: AsyncSession, run_id: UUID | None = None
+    payload: WorkspaceIntake,
+    actor: UserSession,
+    db: AsyncSession,
+    run_id: UUID | None = None,
+    expected_version: int | None = None,
+    reserve_submission: bool = False,
 ) -> PlanningResult:
     settings = get_settings()
     if (
@@ -112,12 +118,30 @@ async def plan_intake(
     intake = OnboardingInput.model_validate(
         {
             **payload.model_dump(
-                exclude={"synthetic_confirmed", "template_id", "profile", "follow_up_run_id"}
+                exclude={
+                    "synthetic_confirmed",
+                    "template_id",
+                    "profile",
+                    "follow_up_run_id",
+                    "submission_id",
+                }
             ),
             "workspace": context.model_dump(mode="json"),
             "requested_actions": template.actions,
         }
     )
+    if reserve_submission:
+        reserved, created = await reserve_intake(db, actor, payload)
+        run_id = reserved.id
+        expected_version = 0
+        if not created and reserved.status != "QUEUED":
+            return PlanningResult(
+                run_id=reserved.id,
+                status=cast(AgentRunStatus, reserved.status),
+                plan_version=reserved.current_plan_version,
+                failure_code=reserved.failure_code,
+                missing_fields=[],
+            )
     try:
         run, result = await plan_private_intake(
             db,
@@ -126,8 +150,20 @@ async def plan_intake(
             onboarding_input=intake,
             database_url=settings.database_url,
             run_id=run_id,
+            expected_version=expected_version,
         )
     except RunStateConflictError as error:
+        if reserve_submission and run_id:
+            await db.rollback()
+            current = await owned_run(db, actor.id, run_id)
+            if current is not None:
+                return PlanningResult(
+                    run_id=current.id,
+                    status=cast(AgentRunStatus, current.status),
+                    plan_version=current.current_plan_version,
+                    failure_code=current.failure_code,
+                    missing_fields=[],
+                )
         raise ApiError(
             409, "run_state_conflict", "Reload the request before planning again."
         ) from error
@@ -145,7 +181,7 @@ async def plan_intake(
 
 
 async def intake(payload: WorkspaceIntake, actor: UserSession, db: AsyncSession) -> PlanningResult:
-    return await plan_intake(payload, actor, db)
+    return await plan_intake(payload, actor, db, reserve_submission=True)
 
 
 async def profile_change(

@@ -294,7 +294,14 @@ export async function workspacePost<T>(
 export function parseCreatedRun(value: unknown): {
   run_id: string;
   status: string;
+  failure_code: string | null;
+  missing_fields: string[];
 } {
   const r = record(value);
-  return { run_id: string(r.run_id), status: string(r.status) };
+  return {
+    run_id: string(r.run_id),
+    status: string(r.status),
+    failure_code: nullable(r.failure_code),
+    missing_fields: array(r.missing_fields, string),
+  };
 }

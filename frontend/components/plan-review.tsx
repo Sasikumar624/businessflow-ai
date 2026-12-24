@@ -1,17 +1,8 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import type { PlanPreview, PlanStep, SessionInfo } from "../lib/types";
-
-type FixtureId = "acme_onboarding" | "northstar_onboarding";
-
-const fixtures: { id: FixtureId; company: string; contact: string }[] = [
-  { id: "acme_onboarding", company: "Acme Ltd", contact: "Priya Sharma" },
-  {
-    id: "northstar_onboarding",
-    company: "Northstar Labs",
-    contact: "Jordan Lee",
-  },
-];
+import { replaySamples as fixtures } from "../lib/replay-samples";
+import type { FixtureId } from "../lib/replay-samples";
 
 interface PlanReviewProps {
   readOnly?: boolean;

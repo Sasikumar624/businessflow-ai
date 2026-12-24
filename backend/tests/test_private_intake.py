@@ -31,6 +31,7 @@ def test_private_custom_intake_replans_and_never_writes_before_approval(
     token = create_session_token()
     created: list[UUID] = []
     calls: list[NormalizedRequest] = []
+    demo_sessions: list[UUID] = []
     settings = Settings(
         _env_file=None,
         database_url=test_database_url,
@@ -110,6 +111,13 @@ def test_private_custom_intake_replans_and_never_writes_before_approval(
         "contact_email": "asha@orchid.test",
         "consent_confirmed": True,
         "synthetic_confirmed": True,
+        "workspace": {
+            "profile": {"industry": "Synthetic research"},
+            "template_id": "standard",
+            "template_version": 7,
+            "template_instructions": "Preserve this synthetic template snapshot.",
+            "tasks": [{"title": "Review documents", "description": "Synthetic files only"}],
+        },
     }
     try:
         assert client.get("/api/v1/auth/me").json()["can_create_runs"] is True
@@ -145,6 +153,46 @@ def test_private_custom_intake_replans_and_never_writes_before_approval(
             and "contact_email" in missing.json()["missing_fields"]
         )
         assert len(calls) == 2
+        saved_response = client.get(f"/api/v1/workspace/requests/{run_id}/clarification")
+        assert saved_response.status_code == 200, saved_response.text
+        saved = saved_response.json()
+        assert saved["can_correct"] and saved["missing_fields"] == ["contact_email"]
+        assert saved["intake"]["workspace"]["template_version"] == 7
+        correction = {
+            "expected_version": saved["plan_version"],
+            "company_name": "Orchid Corrected Test",
+            "contact_name": "Asha Test",
+            "contact_email": "asha@orchid.test",
+            "request_text": "Corrected synthetic request",
+            "consent_confirmed": True,
+            "synthetic_confirmed": True,
+        }
+        assert (
+            client.post(
+                f"/api/v1/workspace/requests/{run_id}/correction",
+                json={**correction, "synthetic_confirmed": False},
+                headers=headers,
+            ).status_code
+            == 422
+        )
+        restored = client.post(
+            f"/api/v1/workspace/requests/{run_id}/correction", json=correction, headers=headers
+        )
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["status"] == "WAITING_APPROVAL"
+        assert calls[-1].workspace == calls[0].workspace and len(calls) == 3
+        assert (
+            client.post(
+                f"/api/v1/workspace/requests/{run_id}/correction", json=correction, headers=headers
+            ).status_code
+            == 409
+        )
+        assert len(calls) == 3
+        demo = client.post("/api/v1/auth/demo", headers={"Origin": TEST_ORIGIN})
+        demo_sessions.append(UUID(demo.json()["session_id"]))
+        assert client.get(f"/api/v1/workspace/requests/{run_id}/clarification").status_code == 404
+        client.cookies.clear()
+        client.cookies.set(SESSION_COOKIE_NAME, token)
         denied = client.post(
             f"/api/v1/runs/{run_id}/live-replan",
             json={**payload, "synthetic_confirmed": False},
@@ -156,7 +204,7 @@ def test_private_custom_intake_replans_and_never_writes_before_approval(
             json={**payload, "contact_email": "person@example.com"},
             headers=headers,
         )
-        assert unsafe.json()["status"] == "FAILED" and len(calls) == 2
+        assert unsafe.json()["status"] == "FAILED" and len(calls) == 3
 
         async def inspect() -> None:
             async with database.session_factory() as db:
@@ -186,6 +234,7 @@ def test_private_custom_intake_replans_and_never_writes_before_approval(
                 await db.execute(delete(RunPlan).where(RunPlan.run_id.in_(created)))
                 await db.execute(delete(Run).where(Run.id.in_(created)))
                 await db.execute(delete(UserSession).where(UserSession.id == session_id))
+                await db.execute(delete(UserSession).where(UserSession.id.in_(demo_sessions)))
                 await db.execute(delete(User).where(User.id == user_id))
                 await db.commit()
 

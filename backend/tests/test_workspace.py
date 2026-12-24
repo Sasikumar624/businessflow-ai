@@ -132,6 +132,50 @@ def headers(csrf: str) -> dict[str, str]:
     return {"Origin": TEST_ORIGIN, "X-CSRF-Token": csrf}
 
 
+def test_concurrent_intake_reservations_reuse_one_owner_bound_request(
+    client: TestClient, workspace_users: tuple[str, str, str, UUID]
+) -> None:
+    import asyncio
+
+    from app.schemas.workspace_intake import WorkspaceIntake
+    from app.services.intake_submissions import reserve_intake
+
+    owner, _, outsider, _ = workspace_users
+    login(client, owner)
+    session_id = UUID(client.get("/api/v1/auth/me").json()["session_id"])
+    payload = WorkspaceIntake(
+        submission_id=uuid4(),
+        synthetic_confirmed=True,
+        consent_confirmed=True,
+        company_name="Concurrent synthetic example",
+        contact_name="Demo Contact",
+        contact_email="concurrent@example.test",
+    )
+
+    async def reserve() -> tuple[UUID, bool]:
+        async with database.session_factory() as db:
+            actor = await db.get(UserSession, session_id)
+            assert actor is not None
+            run, created = await reserve_intake(db, actor, payload)
+            return run.id, created
+
+    async def exercise() -> None:
+        results = await asyncio.gather(reserve(), reserve())
+        assert results[0][0] == results[1][0]
+        assert sorted(result[1] for result in results) == [False, True]
+
+    run_db(exercise())
+    assert (
+        client.get(f"/api/v1/workspace/intake-submissions/{payload.submission_id}").status_code
+        == 200
+    )
+    login(client, outsider)
+    assert (
+        client.get(f"/api/v1/workspace/intake-submissions/{payload.submission_id}").status_code
+        == 404
+    )
+
+
 def test_customer_access_survives_relogin_and_is_isolated(
     client: TestClient, workspace_users: tuple[str, str, str, UUID]
 ) -> None:
@@ -438,6 +482,7 @@ def test_workspace_intake_and_import_plan_once_use_fake_inference(
     ).json()
     payload = {
         "company_name": "New Example",
+        "submission_id": str(uuid4()),
         "contact_name": "Demo Name",
         "contact_email": "new@intake.test",
         "template_id": template["id"],
@@ -450,6 +495,25 @@ def test_workspace_intake_and_import_plan_once_use_fake_inference(
     assert result.json()["status"] == "WAITING_APPROVAL"
     assert seen[0] and seen[0].profile.industry == "Synthetic services"
     first_run = result.json()["run_id"]
+    repeated_intake = client.post("/api/v1/workspace/intake", json=payload, headers=headers(csrf))
+    assert repeated_intake.status_code == 200 and repeated_intake.json()["run_id"] == first_run
+    assert len(seen) == 1
+    recovered_submission = client.get(
+        f"/api/v1/workspace/intake-submissions/{payload['submission_id']}"
+    )
+    assert (
+        recovered_submission.status_code == 200
+        and recovered_submission.json()["run_id"] == first_run
+    )
+    assert (
+        client.post(
+            "/api/v1/workspace/intake",
+            json={**payload, "company_name": "Conflicting content"},
+            headers=headers(csrf),
+        ).status_code
+        == 409
+    )
+    assert len(seen) == 1
     preview = client.get(f"/api/v1/runs/{first_run}/plan").json()
     template_definition.update(expected_version=1, tasks=[{"title": "New template task"}])
     assert (
@@ -522,6 +586,7 @@ def test_workspace_intake_and_import_plan_once_use_fake_inference(
         "/api/v1/workspace/intake",
         json={
             **payload,
+            "submission_id": str(uuid4()),
             "contact_email": "followup@example.test",
             "follow_up_run_id": imported_run,
         },
@@ -538,7 +603,7 @@ def test_workspace_intake_and_import_plan_once_use_fake_inference(
     assert client.get(f"/api/v1/runs/{imported_run}/report").json()["status"] == "REJECTED"
     duplicate = client.post(
         "/api/v1/workspace/intake",
-        json={**payload, "contact_email": "contact@workspace.test"},
+        json={**payload, "submission_id": str(uuid4()), "contact_email": "contact@workspace.test"},
         headers=headers(csrf),
     )
     assert duplicate.status_code == 200 and duplicate.json()["status"] == "NEEDS_INPUT"

@@ -4,6 +4,7 @@ WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+COPY backend/app/fixtures/acme_onboarding.json backend/app/fixtures/northstar_onboarding.json /build/backend/app/fixtures/
 ENV NEXT_PUBLIC_API_BASE_URL=""
 RUN npm run build
 

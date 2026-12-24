@@ -86,9 +86,32 @@ export default function WorkspacePage() {
   const [revision, setRevision] = useState(0);
   const [tab, setTab] = useState("profile");
   const requestSequence = useRef(0);
+  const unsentChanges = useRef(false);
+  const displayedUrl = useRef<string | null>(null);
+  const [editorGeneration, setEditorGeneration] = useState(0);
+  const confirmDiscard = useCallback(() => {
+    if (
+      unsentChanges.current &&
+      !window.confirm("Discard unsent workspace edits and continue?")
+    )
+      return false;
+    unsentChanges.current = false;
+    return true;
+  }, []);
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (unsentChanges.current) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
 
   useEffect(() => {
     void Promise.resolve().then(() => {
+      displayedUrl.current = window.location.pathname + window.location.search;
       const query = new URLSearchParams(window.location.search);
       const selected = query.get("view");
       if (views.some((v) => v === selected)) setView(selected as View);
@@ -104,6 +127,7 @@ export default function WorkspacePage() {
 
   const navigate = useCallback(
     (next: View, id: string | null = null, filter = "", category = "all") => {
+      if (!confirmDiscard()) return;
       setView(next);
       setCustomerId(id);
       setOffset(0);
@@ -122,13 +146,20 @@ export default function WorkspacePage() {
       if (start) query.set("start", start);
       if (end) query.set("end", end);
       window.history.pushState(null, "", `/workspace?${query}`);
+      displayedUrl.current = `/workspace?${query}`;
       document.getElementById("workspace-heading")?.focus();
     },
-    [start, end, mode],
+    [start, end, mode, confirmDiscard],
   );
 
   useEffect(() => {
     const handleBack = () => {
+      if (!confirmDiscard()) {
+        if (displayedUrl.current)
+          window.history.pushState(null, "", displayedUrl.current);
+        return;
+      }
+      displayedUrl.current = window.location.pathname + window.location.search;
       const p = new URLSearchParams(window.location.search);
       const selected = p.get("view");
       setView(views.find((v) => v === selected) ?? "overview");
@@ -143,7 +174,7 @@ export default function WorkspacePage() {
     };
     window.addEventListener("popstate", handleBack);
     return () => window.removeEventListener("popstate", handleBack);
-  }, []);
+  }, [confirmDiscard]);
 
   useEffect(() => {
     const sequence = ++requestSequence.current;
@@ -151,11 +182,6 @@ export default function WorkspacePage() {
       setLoading(true);
       setError("");
       setRequiresSignIn(false);
-      setCustomer(null);
-      setTasks([]);
-      setDrafts([]);
-      setCustomers(emptyPage());
-      setRuns(emptyPage());
       try {
         const current = await api.currentSession();
         if (sequence !== requestSequence.current) return;
@@ -377,7 +403,36 @@ export default function WorkspacePage() {
   );
 
   return (
-    <div className="workspace-shell workspace-app">
+    <div
+      className="workspace-shell workspace-app"
+      onChangeCapture={(event) => {
+        if (
+          event.target instanceof HTMLElement &&
+          event.target.closest("form.stack-form")
+        )
+          unsentChanges.current = true;
+      }}
+      onClickCapture={(event) => {
+        const target = event.target;
+        const link =
+          target instanceof HTMLElement ? target.closest("a[href]") : null;
+        if (
+          link instanceof HTMLAnchorElement &&
+          link.hash &&
+          link.pathname === window.location.pathname &&
+          link.search === window.location.search
+        )
+          return;
+        if (
+          event.target instanceof HTMLElement &&
+          event.target.closest("a[href]") &&
+          !confirmDiscard()
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
       <a className="skip-link" href="#workspace-main">
         Skip to workspace content
       </a>
@@ -432,6 +487,15 @@ export default function WorkspacePage() {
           >
             Refresh saved data
           </button>
+          <button
+            className="text-button"
+            disabled={loading}
+            onClick={() => {
+              if (confirmDiscard()) setEditorGeneration((value) => value + 1);
+            }}
+          >
+            Discard unsent edits
+          </button>
         </div>
         {error && (
           <StatusMessage
@@ -454,460 +518,452 @@ export default function WorkspacePage() {
             )}
           </StatusMessage>
         )}
-        {loading ? (
+        {loading && (
           <p className="loading-card" role="status">
             Loading saved workspace data…
           </p>
-        ) : (
-          session && (
-            <>
-              {(view === "overview" ||
-                view === "requests" ||
-                view === "approvals") && (
-                <form
-                  className="workspace-filters"
-                  onSubmit={(e) => e.preventDefault()}
-                >
-                  <label>
-                    From date
-                    <input
-                      type="date"
-                      value={start}
-                      onChange={(e) => {
-                        setStart(e.target.value);
-                        setOffset(0);
-                      }}
-                    />
-                  </label>
-                  <label>
-                    Through date
-                    <input
-                      type="date"
-                      value={end}
-                      onChange={(e) => {
-                        setEnd(e.target.value);
-                        setOffset(0);
-                      }}
-                    />
-                  </label>
-                  {(view === "requests" || view === "approvals") && (
-                    <>
-                      <label>
-                        Request type
-                        <select
-                          value={kind}
-                          onChange={(e) => {
-                            setKind(e.target.value);
-                            setOffset(0);
-                          }}
-                        >
-                          <option value="all">All request types</option>
-                          <option value="onboarding">
-                            Customer onboarding
-                          </option>
-                          <option value="customer_change">
-                            Profile and task changes
-                          </option>
-                        </select>
-                      </label>
-                      <label>
-                        Processing mode
-                        <select
-                          value={mode}
-                          onChange={(e) => {
-                            setMode(e.target.value);
-                            setOffset(0);
-                          }}
-                        >
-                          <option value="all">All modes</option>
-                          <option value="live">Live</option>
-                          <option value="replay">Replay</option>
-                        </select>
-                      </label>
-                    </>
-                  )}
-                  {view !== "overview" && (
-                    <label>
-                      Request status
-                      <select
-                        value={status}
-                        onChange={(e) => {
-                          setStatus(e.target.value);
-                          setOffset(0);
-                        }}
-                      >
-                        <option value="">
-                          {view === "approvals"
-                            ? "Waiting for approval"
-                            : "All statuses"}
-                        </option>
-                        {[
-                          "WAITING_APPROVAL",
-                          "NEEDS_INPUT",
-                          "COMPLETED",
-                          "FAILED",
-                          "REJECTED",
-                          "EXECUTING",
-                        ].map((s) => (
-                          <option key={s} value={s}>
-                            {label(s)}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                </form>
-              )}
-              {view === "overview" && (
-                <>
-                  <p>
-                    Counts reflect saved workflow status. Request dates and
-                    customer creation dates are filtered in UTC; times below
-                    display in your local timezone.
-                  </p>
-                  <div className="workspace-metrics">
-                    {Object.entries(counts).map(([key, value]) => (
-                      <button
-                        key={key}
-                        onClick={() => {
-                          if (key === "customers" || key.includes("tasks")) {
-                            setProgress(
-                              key === "overdue_tasks"
-                                ? "overdue_tasks"
-                                : key.includes("tasks")
-                                  ? "open_tasks"
-                                  : "all",
-                            );
-                            navigate("customers");
-                          } else
-                            navigate(
-                              "requests",
-                              null,
-                              key,
-                              key === "COMPLETED" ? "onboarding" : "all",
-                            );
-                        }}
-                      >
-                        <strong>{value}</strong>
-                        <span>
-                          {key === "COMPLETED"
-                            ? "Completed onboarding"
-                            : label(key)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                  <section className="panel">
-                    <h2>Recent requests</h2>
-                    {runList(runs)}
-                  </section>
-                </>
-              )}
-              {view === "customers" && !customerId && (
-                <section className="panel">
-                  <form
-                    className="workspace-filters"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      setSearch(q);
+        )}
+        {session && (
+          <>
+            {(view === "overview" ||
+              view === "requests" ||
+              view === "approvals") && (
+              <form
+                className="workspace-filters"
+                onSubmit={(e) => e.preventDefault()}
+              >
+                <label>
+                  From date
+                  <input
+                    type="date"
+                    value={start}
+                    onChange={(e) => {
+                      setStart(e.target.value);
                       setOffset(0);
                     }}
-                  >
+                  />
+                </label>
+                <label>
+                  Through date
+                  <input
+                    type="date"
+                    value={end}
+                    onChange={(e) => {
+                      setEnd(e.target.value);
+                      setOffset(0);
+                    }}
+                  />
+                </label>
+                {(view === "requests" || view === "approvals") && (
+                  <>
                     <label>
-                      Search customers
-                      <input
-                        value={q}
-                        maxLength={120}
-                        placeholder="Company, contact or email"
-                        onChange={(e) => setQ(e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      Progress
+                      Request type
                       <select
-                        value={progress}
+                        value={kind}
                         onChange={(e) => {
-                          setProgress(e.target.value);
+                          setKind(e.target.value);
                           setOffset(0);
                         }}
                       >
-                        <option value="all">All customers</option>
-                        <option value="open_tasks">Open tasks</option>
-                        <option value="overdue_tasks">Overdue tasks</option>
-                        <option value="completed">Workflow completed</option>
-                        <option value="partial">
-                          Partial or unfinished workflow
+                        <option value="all">All request types</option>
+                        <option value="onboarding">Customer onboarding</option>
+                        <option value="customer_change">
+                          Profile and task changes
                         </option>
                       </select>
                     </label>
                     <label>
-                      Sort
+                      Processing mode
                       <select
-                        value={sort}
+                        value={mode}
                         onChange={(e) => {
-                          setSort(e.target.value);
+                          setMode(e.target.value);
                           setOffset(0);
                         }}
                       >
-                        <option value="newest">Newest</option>
-                        <option value="oldest">Oldest</option>
-                        <option value="company">Company name</option>
-                        <option value="activity">
-                          Latest request activity
-                        </option>
+                        <option value="all">All modes</option>
+                        <option value="live">Live</option>
+                        <option value="replay">Replay</option>
                       </select>
                     </label>
-                    <button className="button button-primary">Search</button>
-                  </form>
-                  <div className="workspace-customer-grid">
-                    {customers.items.map((c) => (
-                      <article className="workspace-customer-card" key={c.id}>
-                        <h2>
-                          <a
-                            href={`/workspace?view=customers&id=${c.id}`}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              navigate("customers", c.id);
-                            }}
-                          >
-                            {c.company_name}
-                          </a>
-                        </h2>
-                        <p>
-                          {c.contact_name}
-                          <br />
-                          {c.contact_email}
-                        </p>
-                        <p>{c.profile.industry || "Industry not specified"}</p>
-                        <span
-                          className={`status status-${c.workflow_status.toLowerCase()}`}
+                  </>
+                )}
+                {view !== "overview" && (
+                  <label>
+                    Request status
+                    <select
+                      value={status}
+                      onChange={(e) => {
+                        setStatus(e.target.value);
+                        setOffset(0);
+                      }}
+                    >
+                      <option value="">
+                        {view === "approvals"
+                          ? "Waiting for approval"
+                          : "All statuses"}
+                      </option>
+                      {[
+                        "WAITING_APPROVAL",
+                        "NEEDS_INPUT",
+                        "COMPLETED",
+                        "FAILED",
+                        "REJECTED",
+                        "EXECUTING",
+                      ].map((s) => (
+                        <option key={s} value={s}>
+                          {label(s)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </form>
+            )}
+            {view === "overview" && (
+              <>
+                <p>
+                  Counts reflect saved workflow status. Request dates and
+                  customer creation dates are filtered in UTC; times below
+                  display in your local timezone.
+                </p>
+                <div className="workspace-metrics">
+                  {Object.entries(counts).map(([key, value]) => (
+                    <button
+                      key={key}
+                      onClick={() => {
+                        if (key === "customers" || key.includes("tasks")) {
+                          setProgress(
+                            key === "overdue_tasks"
+                              ? "overdue_tasks"
+                              : key.includes("tasks")
+                                ? "open_tasks"
+                                : "all",
+                          );
+                          navigate("customers");
+                        } else
+                          navigate(
+                            "requests",
+                            null,
+                            key,
+                            key === "COMPLETED" ? "onboarding" : "all",
+                          );
+                      }}
+                    >
+                      <strong>{value}</strong>
+                      <span>
+                        {key === "COMPLETED"
+                          ? "Completed onboarding"
+                          : label(key)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <section className="panel">
+                  <h2>Recent requests</h2>
+                  {runList(runs)}
+                </section>
+              </>
+            )}
+            {view === "customers" && !customerId && (
+              <section className="panel">
+                <form
+                  className="workspace-filters"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setSearch(q);
+                    setOffset(0);
+                  }}
+                >
+                  <label>
+                    Search customers
+                    <input
+                      value={q}
+                      maxLength={120}
+                      placeholder="Company, contact or email"
+                      onChange={(e) => setQ(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Progress
+                    <select
+                      value={progress}
+                      onChange={(e) => {
+                        setProgress(e.target.value);
+                        setOffset(0);
+                      }}
+                    >
+                      <option value="all">All customers</option>
+                      <option value="open_tasks">Open tasks</option>
+                      <option value="overdue_tasks">Overdue tasks</option>
+                      <option value="completed">Workflow completed</option>
+                      <option value="partial">
+                        Partial or unfinished workflow
+                      </option>
+                    </select>
+                  </label>
+                  <label>
+                    Sort
+                    <select
+                      value={sort}
+                      onChange={(e) => {
+                        setSort(e.target.value);
+                        setOffset(0);
+                      }}
+                    >
+                      <option value="newest">Newest</option>
+                      <option value="oldest">Oldest</option>
+                      <option value="company">Company name</option>
+                      <option value="activity">Latest request activity</option>
+                    </select>
+                  </label>
+                  <button className="button button-primary">Search</button>
+                </form>
+                <div className="workspace-customer-grid">
+                  {customers.items.map((c) => (
+                    <article className="workspace-customer-card" key={c.id}>
+                      <h2>
+                        <a
+                          href={`/workspace?view=customers&id=${c.id}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate("customers", c.id);
+                          }}
                         >
-                          {label(c.workflow_status)}
-                        </span>
-                        <p>
-                          {c.completed_tasks} tasks done · {c.open_tasks} open
+                          {c.company_name}
+                        </a>
+                      </h2>
+                      <p>
+                        {c.contact_name}
+                        <br />
+                        {c.contact_email}
+                      </p>
+                      <p>{c.profile.industry || "Industry not specified"}</p>
+                      <span
+                        className={`status status-${c.workflow_status.toLowerCase()}`}
+                      >
+                        {label(c.workflow_status)}
+                      </span>
+                      <p>
+                        {c.completed_tasks} tasks done · {c.open_tasks} open
+                      </p>
+                      {c.partial_completion && (
+                        <p className="field-warning">
+                          Customer exists; check the related request for partial
+                          effects.
                         </p>
-                        {c.partial_completion && (
-                          <p className="field-warning">
-                            Customer exists; check the related request for
-                            partial effects.
-                          </p>
+                      )}
+                    </article>
+                  ))}
+                </div>
+                {pager(customers)}
+              </section>
+            )}
+            {view === "customers" && customer && customer.id === customerId && (
+              <section className="panel">
+                <button
+                  className="text-button"
+                  onClick={() => navigate("customers")}
+                >
+                  ← All customers
+                </button>
+                <p>
+                  {customer.contact_name} · {customer.contact_email}
+                </p>
+                <p>
+                  Workflow result:{" "}
+                  <strong>{label(customer.workflow_status)}</strong>. Checklist:{" "}
+                  {customer.completed_tasks} done, {customer.open_tasks} open.
+                </p>
+                <div className="workspace-tabs" aria-label="Customer sections">
+                  {[
+                    "profile",
+                    "onboarding",
+                    "requests",
+                    "drafts",
+                    "history",
+                  ].map((t) => (
+                    <button
+                      key={t}
+                      className="button button-secondary"
+                      aria-pressed={tab === t}
+                      onClick={() => {
+                        if (confirmDiscard()) setTab(t);
+                      }}
+                    >
+                      {label(t)}
+                    </button>
+                  ))}
+                </div>
+                {tab === "profile" && (
+                  <>
+                    <dl className="workspace-profile">
+                      {Object.entries(customer.profile).map(([key, value]) => (
+                        <div key={key}>
+                          <dt>{label(key)}</dt>
+                          <dd>{value || "Not specified"}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    {session.role === "operator" && (
+                      <ProfileEditor
+                        key={`${customer.id}-${editorGeneration}`}
+                        customer={customer}
+                        session={session}
+                        onCreated={created}
+                        onError={setError}
+                      />
+                    )}
+                  </>
+                )}
+                {tab === "onboarding" && (
+                  <>
+                    <h2>Automatic milestones</h2>
+                    <p>
+                      Read-only milestones follow the verified workflow
+                      evidence, not manual task completion.
+                    </p>
+                    <ol>
+                      {[
+                        "Required intake complete",
+                        "Exact plan prepared",
+                        "Human approval recorded",
+                        "Requested actions executed",
+                        "Verification passed",
+                      ].map((milestone, index) => (
+                        <li key={milestone}>
+                          {milestone}:{" "}
+                          {customer.workflow_status === "COMPLETED" || index < 2
+                            ? "Recorded"
+                            : "Inspect request evidence"}
+                        </li>
+                      ))}
+                    </ol>
+                    <h2>Manual checklist</h2>
+                    {tasks.length === 0 && (
+                      <p>No manual tasks have been approved yet.</p>
+                    )}
+                    {tasks.map((t) => (
+                      <article className="workspace-task" key={t.id}>
+                        <h3>{t.title}</h3>
+                        <p>{t.description}</p>
+                        <span
+                          className={`status status-${t.status.toLowerCase()}`}
+                        >
+                          {label(t.status)}
+                        </span>
+                        {t.overdue && (
+                          <strong className="field-warning"> Overdue</strong>
+                        )}
+                        <p>Due: {t.due_date ?? "No due date"}</p>
+                        <p>{t.completion_note}</p>
+                        {session.role === "operator" && (
+                          <TaskEditor
+                            key={`${t.id}-${editorGeneration}`}
+                            customerId={customer.id}
+                            task={t}
+                            session={session}
+                            onCreated={created}
+                            onError={setError}
+                          />
                         )}
                       </article>
                     ))}
-                  </div>
-                  {pager(customers)}
-                </section>
-              )}
-              {view === "customers" && customer && customerId && (
-                <section className="panel">
-                  <button
-                    className="text-button"
-                    onClick={() => navigate("customers")}
-                  >
-                    ← All customers
-                  </button>
-                  <p>
-                    {customer.contact_name} · {customer.contact_email}
-                  </p>
-                  <p>
-                    Workflow result:{" "}
-                    <strong>{label(customer.workflow_status)}</strong>.
-                    Checklist: {customer.completed_tasks} done,{" "}
-                    {customer.open_tasks} open.
-                  </p>
-                  <div
-                    className="workspace-tabs"
-                    aria-label="Customer sections"
-                  >
-                    {[
-                      "profile",
-                      "onboarding",
-                      "requests",
-                      "drafts",
-                      "history",
-                    ].map((t) => (
-                      <button
-                        key={t}
-                        className="button button-secondary"
-                        aria-pressed={tab === t}
-                        onClick={() => setTab(t)}
-                      >
-                        {label(t)}
-                      </button>
-                    ))}
-                  </div>
-                  {tab === "profile" && (
-                    <>
-                      <dl className="workspace-profile">
-                        {Object.entries(customer.profile).map(
-                          ([key, value]) => (
-                            <div key={key}>
-                              <dt>{label(key)}</dt>
-                              <dd>{value || "Not specified"}</dd>
-                            </div>
-                          ),
-                        )}
-                      </dl>
-                      {session.role === "operator" && (
-                        <ProfileEditor
-                          key={`${customer.id}-${customer.revision}`}
-                          customer={customer}
-                          session={session}
-                          onCreated={created}
-                          onError={setError}
-                        />
-                      )}
-                    </>
-                  )}
-                  {tab === "onboarding" && (
-                    <>
-                      <h2>Automatic milestones</h2>
+                    {session.role === "operator" && (
+                      <TaskEditor
+                        key={`${customer.id}-new-${editorGeneration}`}
+                        customerId={customer.id}
+                        session={session}
+                        onCreated={created}
+                        onError={setError}
+                      />
+                    )}
+                  </>
+                )}
+                {(tab === "requests" || tab === "history") && (
+                  <>
+                    {tab === "history" && (
                       <p>
-                        Read-only milestones follow the verified workflow
-                        evidence, not manual task completion.
+                        Open each request for immutable plans, decision reasons,
+                        audit events and verified receipts.
                       </p>
-                      <ol>
-                        {[
-                          "Required intake complete",
-                          "Exact plan prepared",
-                          "Human approval recorded",
-                          "Requested actions executed",
-                          "Verification passed",
-                        ].map((milestone, index) => (
-                          <li key={milestone}>
-                            {milestone}:{" "}
-                            {customer.workflow_status === "COMPLETED" ||
-                            index < 2
-                              ? "Recorded"
-                              : "Inspect request evidence"}
-                          </li>
-                        ))}
-                      </ol>
-                      <h2>Manual checklist</h2>
-                      {tasks.length === 0 && (
-                        <p>No manual tasks have been approved yet.</p>
-                      )}
-                      {tasks.map((t) => (
-                        <article className="workspace-task" key={t.id}>
-                          <h3>{t.title}</h3>
-                          <p>{t.description}</p>
-                          <span
-                            className={`status status-${t.status.toLowerCase()}`}
-                          >
-                            {label(t.status)}
-                          </span>
-                          {t.overdue && (
-                            <strong className="field-warning"> Overdue</strong>
-                          )}
-                          <p>Due: {t.due_date ?? "No due date"}</p>
-                          <p>{t.completion_note}</p>
-                          {session.role === "operator" && (
-                            <TaskEditor
-                              key={`${t.id}-${t.revision}`}
-                              customerId={customer.id}
-                              task={t}
-                              session={session}
-                              onCreated={created}
-                              onError={setError}
-                            />
-                          )}
-                        </article>
-                      ))}
-                      {session.role === "operator" && (
-                        <TaskEditor
-                          customerId={customer.id}
-                          session={session}
-                          onCreated={created}
-                          onError={setError}
-                        />
-                      )}
-                    </>
-                  )}
-                  {(tab === "requests" || tab === "history") && (
-                    <>
-                      {tab === "history" && (
-                        <p>
-                          Open each request for immutable plans, decision
-                          reasons, audit events and verified receipts.
-                        </p>
-                      )}
-                      {runList(runs)}
-                      {pager(runs)}
-                    </>
-                  )}
-                  {tab === "drafts" && (
-                    <>
-                      <p className="workspace-callout">
-                        Draft only. No email delivery is enabled.
-                      </p>
-                      {!drafts.length && (
-                        <p>No saved draft for this customer.</p>
-                      )}
-                      {drafts.map((d) => (
-                        <article key={d.id} className="workspace-draft">
-                          <h3>{d.subject}</h3>
-                          <p>
-                            Recipient: {d.recipient} · {d.status}
-                          </p>
-                          <pre>{d.body}</pre>
-                          <Link href={`/?run=${d.run_id}`}>
-                            Open approved plan and report
-                          </Link>
-                        </article>
-                      ))}
-                    </>
-                  )}
-                </section>
-              )}
-              {(view === "requests" || view === "approvals") && (
-                <>
-                  {view === "requests" && (
-                    <RequestBuilder
-                      session={session}
-                      templates={templates}
-                      onError={setError}
-                      followUpRunId={followUpRunId}
-                    />
-                  )}
-                  <section className="panel">
-                    <h2>
-                      {view === "approvals"
-                        ? "Independent review queue"
-                        : "Saved requests"}
-                    </h2>
-                    <p>
-                      {view === "approvals"
-                        ? "Open the exact current proposal before approving. Signing out an operator no longer removes ownership."
-                        : "Live planning, saved replay fixtures and human-authored changes are identified in each plan."}
-                    </p>
+                    )}
                     {runList(runs)}
                     {pager(runs)}
-                  </section>
-                </>
-              )}
-              {view === "imports" && (
-                <ImportsPanel
-                  session={session}
-                  templates={templates}
-                  onError={setError}
-                />
-              )}
-              {view === "templates" && (
-                <TemplatesPanel
-                  session={session}
-                  templates={templates}
-                  onError={setError}
-                  onSaved={() => {
-                    setNotice(
-                      "Template version saved. Existing requests retain their original snapshot.",
-                    );
-                    reload();
-                  }}
-                />
-              )}
-            </>
-          )
+                  </>
+                )}
+                {tab === "drafts" && (
+                  <>
+                    <p className="workspace-callout">
+                      Draft only. No email delivery is enabled.
+                    </p>
+                    {!drafts.length && <p>No saved draft for this customer.</p>}
+                    {drafts.map((d) => (
+                      <article key={d.id} className="workspace-draft">
+                        <h3>{d.subject}</h3>
+                        <p>
+                          Recipient: {d.recipient} · {d.status}
+                        </p>
+                        <pre>{d.body}</pre>
+                        <Link href={`/?run=${d.run_id}`}>
+                          Open approved plan and report
+                        </Link>
+                      </article>
+                    ))}
+                  </>
+                )}
+              </section>
+            )}
+            {(view === "requests" || view === "approvals") && (
+              <>
+                {view === "requests" && (
+                  <RequestBuilder
+                    key={`${session.session_id}-${followUpRunId ?? "new"}-${editorGeneration}`}
+                    session={session}
+                    templates={templates}
+                    onError={setError}
+                    followUpRunId={followUpRunId}
+                  />
+                )}
+                <section className="panel">
+                  <h2>
+                    {view === "approvals"
+                      ? "Independent review queue"
+                      : "Saved requests"}
+                  </h2>
+                  <p>
+                    {view === "approvals"
+                      ? "Open the exact current proposal before approving. Signing out an operator no longer removes ownership."
+                      : "Live planning, saved replay fixtures and human-authored changes are identified in each plan."}
+                  </p>
+                  {runList(runs)}
+                  {pager(runs)}
+                </section>
+              </>
+            )}
+            {view === "imports" && (
+              <ImportsPanel
+                key={`${session.session_id}-${editorGeneration}`}
+                session={session}
+                templates={templates}
+                onError={setError}
+              />
+            )}
+            {view === "templates" && (
+              <TemplatesPanel
+                key={`${session.session_id}-${editorGeneration}`}
+                session={session}
+                templates={templates}
+                onError={setError}
+                onSaved={() => {
+                  setNotice(
+                    "Template version saved. Existing requests retain their original snapshot.",
+                  );
+                  reload();
+                }}
+              />
+            )}
+          </>
         )}
         <footer className="page-footer">
           <span>BusinessFlow AI · Synthetic customer workspace</span>

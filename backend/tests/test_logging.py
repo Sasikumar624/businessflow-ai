@@ -54,6 +54,26 @@ def test_events_drop_payloads_and_do_not_format_exceptions(events: io.StringIO) 
     assert not any(value in events.getvalue() for value in ("private", "secret", "postgresql"))
 
 
+@pytest.mark.parametrize(
+    "step",
+    [
+        "create_customer",
+        "upsert_crm",
+        "draft_welcome_email",
+        "update_customer_profile",
+        "apply_onboarding_task",
+        "arbitrary_sql",
+    ],
+)
+def test_workspace_step_telemetry_is_bounded(step: str, events: io.StringIO) -> None:
+    run_id = uuid4()
+    emit_event("step_finished", run_id=run_id, step_id=step, notes="private notes")
+    row = json.loads(events.getvalue())
+    assert row["run_id"] == str(run_id)
+    assert row.get("step_id") == (None if step == "arbitrary_sql" else step)
+    assert "private" not in events.getvalue() and "notes" not in row
+
+
 def test_http_generates_new_ids_and_omits_paths_headers_and_queries(
     client: TestClient,
     events: io.StringIO,

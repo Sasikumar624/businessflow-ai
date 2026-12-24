@@ -70,7 +70,7 @@ export interface RunReport {
   steps: {
     step_id: string;
     tool: string;
-    state: "PENDING" | "IN_PROGRESS" | "SUCCEEDED" | "FAILED";
+    state: "PENDING" | "IN_PROGRESS" | "SUCCEEDED" | "FAILED" | "UNKNOWN";
     attempts: {
       cycle: number;
       attempt_number: number;

@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import Link from "next/link";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
+import { planningFailure } from "../lib/workflow";
 import type { Customer, Profile, Task, Template } from "../lib/workspace";
 import {
   emptyProfile,
@@ -91,10 +92,13 @@ export function RequestBuilder({
   const [synthetic, setSynthetic] = useState(false);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [submissionId, setSubmissionId] = useState("");
   const [matches, setMatches] = useState<Customer[] | null>(null);
   const [created, setCreated] = useState<{
     run_id: string;
     status: string;
+    failure_code: string | null;
+    missing_fields: string[];
   } | null>(null);
   const resetConfirmations = () => {
     setSynthetic(false);
@@ -102,6 +106,37 @@ export function RequestBuilder({
     setCreated(null);
     setMatches(null);
   };
+  useEffect(() => {
+    let active = true;
+    const storageKey = `workspace-submission:${session.session_id}:${followUpRunId ?? "new"}`;
+    let id = crypto.randomUUID();
+    try {
+      const existing = sessionStorage.getItem(storageKey);
+      if (existing && /^[a-f0-9-]{36}$/.test(existing)) id = existing;
+      sessionStorage.setItem(storageKey, id);
+    } catch {
+      /* Storage is optional; only a non-secret submission identifier is retained. */
+    }
+    void Promise.resolve()
+      .then(() => {
+        if (active) setSubmissionId(id);
+        return workspaceGet(`/intake-submissions/${id}`, parseCreatedRun);
+      })
+      .then((result) => {
+        if (active) setCreated(result);
+      })
+      .catch((reason: unknown) => {
+        if (active && !(reason instanceof ApiError && reason.status === 404))
+          onError(
+            reason instanceof Error
+              ? reason.message
+              : "Could not check the previous submission.",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [session.session_id, followUpRunId, onError]);
   useEffect(() => {
     let active = true;
     if (followUpRunId) {
@@ -149,6 +184,7 @@ export function RequestBuilder({
           synthetic_confirmed: synthetic,
           consent_confirmed: consent,
           follow_up_run_id: followUpRunId ?? null,
+          submission_id: submissionId,
         },
         session.csrf_token,
         parseCreatedRun,
@@ -336,13 +372,42 @@ export function RequestBuilder({
         </label>
         <button
           className="button button-primary"
-          disabled={busy || !synthetic || !consent}
+          disabled={busy || !submissionId || !synthetic || !consent}
         >
           {busy ? "Preparing proposal…" : "Prepare exact plan"}
+        </button>
+        <button
+          type="button"
+          className="text-button"
+          disabled={busy}
+          onClick={() => {
+            const id = crypto.randomUUID();
+            setSubmissionId(id);
+            try {
+              sessionStorage.setItem(
+                `workspace-submission:${session.session_id}:${followUpRunId ?? "new"}`,
+                id,
+              );
+            } catch {
+              /* Optional storage. */
+            }
+            setCompany("");
+            setContact("");
+            setEmail("");
+            setInstructions("");
+            setProfile({ ...emptyProfile });
+            setTemplateId("standard");
+            resetConfirmations();
+          }}
+        >
+          Start a deliberately new request
         </button>
         {created && (
           <p role="status">
             Request {created.status.replaceAll("_", " ")}.{" "}
+            {created.missing_fields.length > 0 &&
+              `Review: ${created.missing_fields.join(", ")}. `}
+            {created.failure_code && planningFailure(created.failure_code)}{" "}
             <Link href={`/?run=${created.run_id}`}>Open this request</Link>. No
             business writes occur until approval.
           </p>
@@ -364,6 +429,7 @@ export function ProfileEditor({
   onError: (message: string) => void;
 }) {
   const [value, setValue] = useState(customer.profile);
+  const [baseRevision, setBaseRevision] = useState(customer.revision);
   const [busy, setBusy] = useState(false);
   return (
     <details className="workspace-editor">
@@ -378,7 +444,7 @@ export function ProfileEditor({
               `/customers/${customer.id}/profile-changes`,
               {
                 customer_id: customer.id,
-                expected_revision: customer.revision,
+                expected_revision: baseRevision,
                 profile: value,
               },
               session.csrf_token,
@@ -406,7 +472,27 @@ export function ProfileEditor({
           onChange={setValue}
           prefix="profile-update"
         />
-        <button className="button button-primary" disabled={busy}>
+        {baseRevision !== customer.revision && (
+          <p role="status">
+            Saved values changed. Discard this edit to load the current revision
+            before proposing a change.
+          </p>
+        )}
+        <button
+          type="button"
+          className="text-button"
+          disabled={busy}
+          onClick={() => {
+            setValue(customer.profile);
+            setBaseRevision(customer.revision);
+          }}
+        >
+          Discard profile edit
+        </button>
+        <button
+          className="button button-primary"
+          disabled={busy || baseRevision !== customer.revision}
+        >
           {busy ? "Saving proposal…" : "Submit profile change for approval"}
         </button>
       </form>
@@ -432,6 +518,7 @@ export function TaskEditor({
   const [due, setDue] = useState(task?.due_date ?? "");
   const [status, setStatus] = useState(task?.status ?? "TODO");
   const [note, setNote] = useState(task?.completion_note ?? "");
+  const [baseRevision, setBaseRevision] = useState(task?.revision ?? 0);
   const [busy, setBusy] = useState(false);
   const prefix = task?.id ?? "new-task";
   return (
@@ -450,7 +537,7 @@ export function TaskEditor({
               {
                 customer_id: customerId,
                 task_id: task?.id ?? null,
-                expected_revision: task?.revision ?? 0,
+                expected_revision: baseRevision,
                 task: {
                   title,
                   description,
@@ -515,7 +602,30 @@ export function TaskEditor({
           value={note}
           onChange={(e) => setNote(e.target.value)}
         />
-        <button className="button button-primary" disabled={busy}>
+        {baseRevision !== (task?.revision ?? 0) && (
+          <p role="status">
+            This task changed. Discard your edit to load its current revision.
+          </p>
+        )}
+        <button
+          type="button"
+          className="text-button"
+          disabled={busy}
+          onClick={() => {
+            setTitle(task?.title ?? "");
+            setDescription(task?.description ?? "");
+            setDue(task?.due_date ?? "");
+            setStatus(task?.status ?? "TODO");
+            setNote(task?.completion_note ?? "");
+            setBaseRevision(task?.revision ?? 0);
+          }}
+        >
+          Discard task edit
+        </button>
+        <button
+          className="button button-primary"
+          disabled={busy || baseRevision !== (task?.revision ?? 0)}
+        >
           {busy ? "Saving proposal…" : "Submit task change for approval"}
         </button>
       </form>

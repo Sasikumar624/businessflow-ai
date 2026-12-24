@@ -138,7 +138,7 @@ function isRunReport(value: unknown): value is RunReport {
         isRecord(step) &&
         typeof step.step_id === "string" &&
         typeof step.tool === "string" &&
-        ["PENDING", "IN_PROGRESS", "SUCCEEDED", "FAILED"].includes(
+        ["PENDING", "IN_PROGRESS", "SUCCEEDED", "FAILED", "UNKNOWN"].includes(
           String(step.state),
         ) &&
         Array.isArray(step.attempts) &&

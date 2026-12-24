@@ -132,30 +132,41 @@ async def verify_and_report_run(
                 plan_version=plan.plan_version,
                 error_code=run.failure_code,
             )
-    counts = await _verified_effect_counts(session, receipts)
+    verified_receipts = {
+        receipt.step_id: await _all_effects_match(
+            session, run_id=run_id, plan=plan, receipts=receipts, step_id=receipt.step_id
+        )
+        for receipt in receipts
+    }
+    counts = await _verified_effect_counts(
+        session, [receipt for receipt in receipts if verified_receipts[receipt.step_id]]
+    )
     try:
         report_steps = ProposedPlan.model_validate(plan.plan_json).steps
     except ValueError:
         report_steps = []
-    verified = complete or (
-        run.status == "COMPLETED"
-        and await _all_effects_match(session, run_id=run_id, plan=plan, receipts=receipts)
-    )
     by_step_attempts: dict[str, list[StepAttempt]] = {}
     for attempt in sorted(attempts, key=lambda item: (item.cycle, item.attempt_number)):
         by_step_attempts.setdefault(attempt.step_id, []).append(attempt)
     by_step_receipt = {receipt.step_id: receipt for receipt in receipts}
+    claim = await session.get(ExecutionClaim, run_id)
+    active_lease = claim is not None and claim.lease_expires_at > datetime.now(UTC)
     steps: list[dict[str, object]] = []
     for step in report_steps:
         step_attempts = by_step_attempts.get(step.step_id, [])
         last_outcome = step_attempts[-1].outcome if step_attempts else None
         receipt = by_step_receipt.get(step.step_id)
         state = "PENDING"
-        if receipt is not None and verified:
+        step_verified = verified_receipts.get(step.step_id, False)
+        if receipt is not None and step_verified:
             state = "SUCCEEDED"
-        elif last_outcome == "STARTED" or (receipt is not None and run.status == "EXECUTING"):
-            state = "IN_PROGRESS"
-        elif last_outcome in {"FAILED", "TIMED_OUT", "SUCCEEDED"} or receipt is not None:
+        elif receipt is not None:
+            state = "FAILED"
+        elif last_outcome == "STARTED":
+            state = "IN_PROGRESS" if run.status == "EXECUTING" and active_lease else "UNKNOWN"
+        elif last_outcome == "TIMED_OUT":
+            state = "UNKNOWN"
+        elif last_outcome in {"FAILED", "SUCCEEDED"}:
             state = "FAILED"
         steps.append(
             {
@@ -180,7 +191,7 @@ async def verify_and_report_run(
                         "record_table": receipt.record_table,
                         "record_id": receipt.record_id,
                         "committed_at": receipt.committed_at,
-                        "verified": verified,
+                        "verified": step_verified,
                     }
                     if receipt is not None
                     else None
@@ -215,8 +226,9 @@ async def _all_effects_match(
     run_id: UUID,
     plan: RunPlan,
     receipts: list[ToolReceipt],
+    step_id: str | None = None,
 ) -> bool:
-    """Require one digest-bound receipt and matching business row for every plan step."""
+    """Verify a whole plan or one effect without depending on the run's final state."""
     try:
         request = NormalizedRequest.model_validate(plan.normalized_request)
         proposed = ProposedPlan.model_validate(plan.plan_json)
@@ -230,10 +242,15 @@ async def _all_effects_match(
         plan=proposed.model_dump(mode="json"),
     ):
         return False
-    if len(receipts) != len(proposed.steps) or len({r.step_id for r in receipts}) != len(receipts):
+    if len({r.step_id for r in receipts}) != len(receipts):
+        return False
+    if step_id is None and len(receipts) != len(proposed.steps):
+        return False
+    selected_steps = [step for step in proposed.steps if step_id is None or step.step_id == step_id]
+    if not selected_steps:
         return False
     by_step = {receipt.step_id: receipt for receipt in receipts}
-    for step in proposed.steps:
+    for step in selected_steps:
         receipt = by_step.get(step.step_id)
         expected_hash = hashlib.sha256(
             json.dumps(

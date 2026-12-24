@@ -37,7 +37,7 @@ class StepReceiptReport(BaseModel):
 class StepProgressReport(BaseModel):
     step_id: str
     tool: str
-    state: Literal["PENDING", "IN_PROGRESS", "SUCCEEDED", "FAILED"]
+    state: Literal["PENDING", "IN_PROGRESS", "SUCCEEDED", "FAILED", "UNKNOWN"]
     attempts: list[StepAttemptReport]
     receipt: StepReceiptReport | None
 

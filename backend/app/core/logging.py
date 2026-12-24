@@ -50,7 +50,15 @@ _FIELDS = frozenset(
         "error_type",
     }
 )
-_STEPS = frozenset({"create_customer", "upsert_crm", "draft_welcome_email"})
+_STEPS = frozenset(
+    {
+        "create_customer",
+        "upsert_crm",
+        "draft_welcome_email",
+        "update_customer_profile",
+        "apply_onboarding_task",
+    }
+)
 
 
 class JsonFormatter(logging.Formatter):

@@ -173,6 +173,7 @@ async def plan_private_intake(
     onboarding_input: OnboardingInput | NormalizedRequest,
     database_url: str,
     run_id: UUID | None = None,
+    expected_version: int | None = None,
 ) -> tuple[Run, AgentState]:
     """Plan private synthetic intake without approval or business effects."""
     owner = await active_owner_session(session, session_id=session_id)
@@ -223,6 +224,7 @@ async def plan_private_intake(
             run_id=run.id,
             onboarding_input=onboarding_input,
             graph=graph,
+            expected_version=expected_version,
         )
         return run, result
 
@@ -244,6 +246,7 @@ async def plan_or_replan_run(
     run_id: UUID,
     onboarding_input: OnboardingInput | NormalizedRequest,
     graph: PlanningGraph,
+    expected_version: int | None = None,
 ) -> AgentState:
     """Authorize and lock a pre-execution run, create a new version, then plan it.
 
@@ -271,6 +274,8 @@ async def plan_or_replan_run(
         raise RunUnavailableError("The run is unavailable")
     if run is None:
         raise RunUnavailableError("The run is unavailable")
+    if expected_version is not None and (run.current_plan_version or 0) != expected_version:
+        raise RunStateConflictError("The request version changed before correction")
     if run.mode != current_mode:
         raise RunStateConflictError("Sign in with the request mode before replanning")
     if run.current_plan_version is not None:

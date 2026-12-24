@@ -1,0 +1,14 @@
+[
+  {
+    "id": "acme_onboarding",
+    "company": "Acme Ltd",
+    "contact": "Priya Sharma",
+    "email": "priya@acme.test"
+  },
+  {
+    "id": "northstar_onboarding",
+    "company": "Northstar Labs",
+    "contact": "Dev Patel",
+    "email": "dev@northstar.test"
+  }
+]

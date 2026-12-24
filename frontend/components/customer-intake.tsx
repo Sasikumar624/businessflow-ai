@@ -7,12 +7,16 @@ export function CustomerIntake({
   correcting,
   onChange,
   onSubmit,
+  idPrefix = "",
+  actions = ["create_customer", "upsert_crm", "draft_welcome_email"],
 }: {
   value: Intake;
   busy: boolean;
   correcting: boolean;
   onChange: (next: Intake) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  idPrefix?: string;
+  actions?: string[];
 }) {
   function change(
     field: "company_name" | "contact_name" | "contact_email" | "request_text",
@@ -37,9 +41,9 @@ export function CustomerIntake({
         email ending in .test. Nothing is written to business tables until a
         separate approver approves the exact plan.
       </p>
-      <label htmlFor="company-name">Company name</label>
+      <label htmlFor={`${idPrefix}company-name`}>Company name</label>
       <input
-        id="company-name"
+        id={`${idPrefix}company-name`}
         name="company_name"
         placeholder="Demo Brickworks"
         required
@@ -48,9 +52,9 @@ export function CustomerIntake({
         value={value.company_name}
         onChange={(event) => change("company_name", event.target.value)}
       />
-      <label htmlFor="contact-name">Contact name</label>
+      <label htmlFor={`${idPrefix}contact-name`}>Contact name</label>
       <input
-        id="contact-name"
+        id={`${idPrefix}contact-name`}
         name="contact_name"
         placeholder="Demo Operator"
         required
@@ -59,15 +63,17 @@ export function CustomerIntake({
         value={value.contact_name}
         onChange={(event) => change("contact_name", event.target.value)}
       />
-      <label htmlFor="contact-email">Synthetic contact email (.test)</label>
+      <label htmlFor={`${idPrefix}contact-email`}>
+        Synthetic contact email (.test)
+      </label>
       <input
-        id="contact-email"
+        id={`${idPrefix}contact-email`}
         name="contact_email"
         type="email"
         autoCapitalize="none"
         spellCheck={false}
         placeholder="operator@demo-brickworks.test"
-        aria-describedby="contact-email-help"
+        aria-describedby={`${idPrefix}contact-email-help`}
         title="Use a fictional email ending in .test, such as operator@example.test."
         required
         pattern=".+@.+\.test"
@@ -85,13 +91,15 @@ export function CustomerIntake({
           change("contact_email", event.target.value);
         }}
       />
-      <p id="contact-email-help" className="field-help">
+      <p id={`${idPrefix}contact-email-help`} className="field-help">
         Use a fictional .test address. Personal and business email addresses are
         not accepted. Email delivery is disabled.
       </p>
-      <label htmlFor="request-text">Onboarding request (optional)</label>
+      <label htmlFor={`${idPrefix}request-text`}>
+        Onboarding request (optional)
+      </label>
       <textarea
-        id="request-text"
+        id={`${idPrefix}request-text`}
         name="request_text"
         placeholder="Create the customer and sandbox CRM records, and prepare a welcome email draft."
         rows={3}
@@ -142,8 +150,9 @@ export function CustomerIntake({
             : "Prepare customer plan"}
       </button>
       <p className="form-footnote">
-        Requested actions: customer record, sandbox CRM record, welcome-email
-        draft. This application does not send email.
+        Requested actions:{" "}
+        {actions.map((action) => action.replaceAll("_", " ")).join(", ")}. This
+        application does not send email.
       </p>
     </form>
   );

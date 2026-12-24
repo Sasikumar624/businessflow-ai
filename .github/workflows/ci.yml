@@ -127,6 +127,9 @@ jobs:
       - name: Check frontend formatting
         working-directory: frontend
         run: npm run format:check
+      - name: Check offline frontend contracts
+        working-directory: frontend
+        run: npm run test:contracts
       - name: Build static frontend
         working-directory: frontend
         run: npm run build

@@ -1,12 +1,13 @@
 """HTTP contracts and authentication for the customer workspace."""
 
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.state import AgentRunStatus
 from app.api.dependencies import AuthContext, get_auth_context, require_csrf
 from app.core.errors import ApiError
 from app.db.session import get_db_session
@@ -25,9 +26,11 @@ from app.schemas.workspace import (
     TemplateInput,
     TemplateView,
 )
-from app.schemas.workspace_intake import WorkspaceIntake
+from app.schemas.workspace_intake import ClarificationView, IntakeCorrection, WorkspaceIntake
 from app.services import workspace_operations as operations
 from app.services import workspace_queries as queries
+from app.services.clarification import correct_intake, saved_clarification
+from app.services.intake_submissions import submission_run
 
 router = APIRouter(prefix="/api/v1/workspace", tags=["workspace"])
 Db = Annotated[AsyncSession, Depends(get_db_session)]
@@ -148,6 +151,31 @@ async def version_template(
 async def intake(payload: WorkspaceIntake, request: Request, auth: Auth, db: Db) -> PlanningResult:
     operator(auth, request)
     return await operations.intake(payload=payload, actor=auth.session, db=db)
+
+
+@router.get("/intake-submissions/{submission_id}", response_model=PlanningResult)
+async def intake_submission(submission_id: UUID, auth: Auth, db: Db) -> PlanningResult:
+    run = await submission_run(db, auth.session, submission_id)
+    return PlanningResult(
+        run_id=run.id,
+        status=cast(AgentRunStatus, run.status),
+        plan_version=run.current_plan_version,
+        failure_code=run.failure_code,
+        missing_fields=[],
+    )
+
+
+@router.get("/requests/{run_id}/clarification", response_model=ClarificationView)
+async def clarification(run_id: UUID, auth: Auth, db: Db) -> ClarificationView:
+    return await saved_clarification(db, auth.session, run_id)
+
+
+@router.post("/requests/{run_id}/correction", response_model=PlanningResult)
+async def correction(
+    run_id: UUID, payload: IntakeCorrection, request: Request, auth: Auth, db: Db
+) -> PlanningResult:
+    operator(auth, request)
+    return await correct_intake(db, auth.session, run_id, payload)
 
 
 @router.post("/customers/{customer_id}/profile-changes", response_model=PlanningResult)
