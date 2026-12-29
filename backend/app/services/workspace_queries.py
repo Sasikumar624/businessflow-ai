@@ -60,9 +60,12 @@ async def customers(
     end: date | None = None,
     limit: int = 25,
     offset: int = 0,
+    archived: bool = False,
 ) -> CustomerPage:
     query = date_filter(
-        select(Customer).where(Customer.scope_id.in_(visible_scopes(actor))),
+        select(Customer).where(
+            Customer.scope_id.in_(visible_scopes(actor)), Customer.archived.is_(archived)
+        ),
         Customer.created_at,
         start,
         end,
@@ -84,7 +87,9 @@ async def customers(
     if progress in {"open_tasks", "overdue_tasks"}:
         query = query.where(
             Customer.id.in_(
-                select(OnboardingTask.customer_id).where(OnboardingTask.status != "DONE")
+                select(OnboardingTask.customer_id).where(
+                    OnboardingTask.status != "DONE", OnboardingTask.archived.is_(False)
+                )
             )
         )
         if progress == "overdue_tasks":
@@ -92,6 +97,7 @@ async def customers(
                 Customer.id.in_(
                     select(OnboardingTask.customer_id).where(
                         OnboardingTask.status != "DONE",
+                        OnboardingTask.archived.is_(False),
                         OnboardingTask.due_date < datetime.now(UTC).date(),
                     )
                 )
@@ -155,7 +161,7 @@ async def customer_tasks(customer_id: UUID, actor: UserSession, db: AsyncSession
         task_view(t)
         for t in await db.scalars(
             select(OnboardingTask)
-            .where(OnboardingTask.customer_id == customer_id)
+            .where(OnboardingTask.customer_id == customer_id, OnboardingTask.archived.is_(False))
             .order_by(OnboardingTask.due_date.asc().nullslast(), OnboardingTask.id)
             .limit(200)
         )
@@ -399,7 +405,9 @@ async def overview(
         )
         counts[state] = page.total
     customer_query = date_filter(
-        select(Customer.id).where(Customer.scope_id.in_(visible_scopes(actor))),
+        select(Customer.id).where(
+            Customer.scope_id.in_(visible_scopes(actor)), Customer.archived.is_(False)
+        ),
         Customer.created_at,
         start,
         end,
@@ -408,7 +416,9 @@ async def overview(
         await db.scalar(select(func.count()).select_from(customer_query.subquery())) or 0
     )
     tasks = select(OnboardingTask).where(
-        OnboardingTask.customer_id.in_(customer_query), OnboardingTask.status != "DONE"
+        OnboardingTask.customer_id.in_(customer_query),
+        OnboardingTask.status != "DONE",
+        OnboardingTask.archived.is_(False),
     )
     counts["open_tasks"] = await db.scalar(select(func.count()).select_from(tasks.subquery())) or 0
     counts["overdue_tasks"] = (

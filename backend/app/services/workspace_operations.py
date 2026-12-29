@@ -15,6 +15,8 @@ from app.db.models import Run, RunPlan, User, UserSession
 from app.db.workspace_models import CustomerImport, CustomerImportRow, OnboardingTask
 from app.llm.base import ProviderResult
 from app.schemas.planning import (
+    CreateCustomerArguments,
+    CreateCustomerStep,
     NormalizedRequest,
     OnboardingInput,
     ProfileChangeStep,
@@ -23,6 +25,7 @@ from app.schemas.planning import (
 )
 from app.schemas.workspace import (
     CsvInput,
+    CustomerCreate,
     CustomerProfile,
     ImportView,
     PlanningResult,
@@ -37,7 +40,7 @@ from app.schemas.workspace import (
 )
 from app.schemas.workspace_intake import WorkspaceIntake
 from app.services.intake_submissions import reserve_intake
-from app.services.ownership import owned_run
+from app.services.ownership import duplicate_customer, owned_run
 from app.services.runs import (
     RunStateConflictError,
     RunUnavailableError,
@@ -184,6 +187,98 @@ async def intake(payload: WorkspaceIntake, actor: UserSession, db: AsyncSession)
     return await plan_intake(payload, actor, db, reserve_submission=True)
 
 
+async def create_customer_proposal(
+    payload: CustomerCreate, actor: UserSession, db: AsyncSession
+) -> PlanningResult:
+    """Prepare a human-authored customer-only plan without consuming model quota."""
+    intake = WorkspaceIntake(
+        **payload.model_dump(exclude={"profile"}),
+        profile=payload.profile,
+        template_id="customer-only",
+        requested_actions=["create_customer"],
+    )
+    run, created = await reserve_intake(db, actor, intake)
+    mode = cast(Literal["live", "replay"], actor.mode)
+    if not created and run.status != "QUEUED":
+        return PlanningResult(
+            run_id=run.id,
+            status=cast(AgentRunStatus, run.status),
+            mode=mode,
+            plan_version=run.current_plan_version,
+            failure_code=run.failure_code,
+            missing_fields=[],
+        )
+    settings = get_settings()
+    if not settings.database_url:
+        raise ApiError(503, "database_unavailable", "Workflow storage is unavailable.")
+    context = WorkspaceContext(
+        profile=payload.profile, template_id="customer-only", template_version=1
+    )
+    request = OnboardingInput(
+        company_name=payload.company_name,
+        contact_name=payload.contact_name,
+        contact_email=payload.contact_email,
+        consent_confirmed=True,
+        requested_actions=["create_customer"],
+        workspace=context,
+    )
+
+    async def planner(normalized: NormalizedRequest) -> ProviderResult:
+        return ProviderResult(
+            plan=ProposedPlan(
+                steps=[
+                    CreateCustomerStep(
+                        tool="create_customer",
+                        arguments=CreateCustomerArguments(
+                            company_name=normalized.company_name,
+                            contact_name=normalized.contact_name,
+                            contact_email=normalized.contact_email,
+                        ),
+                    )
+                ]
+            ),
+            mode=mode,
+            model="human-authored",
+            prompt_version="manual-customer-v1",
+            latency_ms=0,
+            input_tokens=None,
+            output_tokens=None,
+        )
+
+    async def duplicate(scope: UUID, email: str) -> bool:
+        return await duplicate_customer(db, scope, email)
+
+    async with open_postgres_checkpointer(settings.database_url) as saver:
+        graph = build_planning_graph(
+            expected_scope_id=actor.scope_id,
+            expected_mode=mode,
+            duplicate_email_lookup=duplicate,
+            planner=planner,
+            checkpointer=saver,
+        )
+        try:
+            result = await plan_or_replan_run(
+                db,
+                session_id=actor.id,
+                run_id=run.id,
+                onboarding_input=request,
+                graph=graph,
+                expected_version=0,
+            )
+        except RunStateConflictError as error:
+            raise ApiError(
+                409, "submission_in_progress", "Reload this submission before retrying."
+            ) from error
+    return PlanningResult(
+        run_id=run.id,
+        status=result["status"],
+        mode=mode,
+        plan_version=result.get("plan_version"),
+        failure_code=result.get("failure_code"),
+        missing_fields=result.get("missing_fields", []),
+    )
+
+
 async def profile_change(
     customer_id: UUID, payload: ProfileChangeArguments, actor: UserSession, db: AsyncSession
 ) -> PlanningResult:
@@ -200,10 +295,55 @@ async def task_change(
     return await propose_change(db, actor, payload)
 
 
+async def delete_customer(
+    customer_id: UUID, expected_revision: int, actor: UserSession, db: AsyncSession
+) -> PlanningResult:
+    customer = await customer_for_actor(db, actor, customer_id)
+    return await propose_change(
+        db,
+        actor,
+        ProfileChangeArguments(
+            customer_id=customer.id,
+            expected_revision=expected_revision,
+            profile=CustomerProfile.model_validate(customer.profile),
+            archive=True,
+        ),
+    )
+
+
+async def delete_task(
+    customer_id: UUID, task_id: UUID, expected_revision: int, actor: UserSession, db: AsyncSession
+) -> PlanningResult:
+    await customer_for_actor(db, actor, customer_id)
+    task = await db.scalar(
+        select(OnboardingTask).where(
+            OnboardingTask.id == task_id,
+            OnboardingTask.customer_id == customer_id,
+        )
+    )
+    if task is None:
+        raise ApiError(404, "task_unavailable", "Task unavailable.")
+    return await propose_change(
+        db,
+        actor,
+        TaskChangeArguments(
+            customer_id=customer_id,
+            task_id=task.id,
+            expected_revision=expected_revision,
+            task=TaskValues.model_validate(
+                {key: getattr(task, key) for key in TaskValues.model_fields}
+            ),
+            archive=True,
+        ),
+    )
+
+
 async def propose_change(
     db: AsyncSession, actor: UserSession, payload: ProfileChangeArguments | TaskChangeArguments
 ) -> PlanningResult:
     customer = await customer_for_actor(db, actor, payload.customer_id)
+    if customer.archived:
+        raise ApiError(409, "customer_archived", "Archived customers are read-only.")
     step: ProfileChangeStep | TaskChangeStep
     mode = cast(Literal["live", "replay"], actor.mode)
     if isinstance(payload, ProfileChangeArguments):
@@ -219,11 +359,11 @@ async def propose_change(
                     OnboardingTask.id == payload.task_id, OnboardingTask.customer_id == customer.id
                 )
             )
-            if task is None or task.revision != payload.expected_revision:
+            if task is None or task.archived or task.revision != payload.expected_revision:
                 raise ApiError(
                     409, "revision_conflict", "Reload this task before proposing a change."
                 )
-        elif payload.expected_revision != 0:
+        elif payload.expected_revision != 0 or payload.archive:
             raise ApiError(422, "revision_conflict", "New tasks use revision zero.")
         step = TaskChangeStep(tool="apply_onboarding_task", arguments=payload)
     before = WorkspaceContext(profile=CustomerProfile.model_validate(customer.profile))

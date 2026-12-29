@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import sys
+from typing import Literal
 from uuid import UUID
 
 from mcp.server import MCPServer
@@ -27,6 +28,7 @@ from app.schemas.planning import (
     UpsertCrmArguments,
 )
 from app.schemas.workspace import (
+    CustomerDetails,
     CustomerProfile,
     ProfileChangeArguments,
     TaskChangeArguments,
@@ -126,19 +128,31 @@ def build_server(
 
     @server.tool()
     async def update_customer_profile(
-        customer_id: str, expected_revision: int, profile: CustomerProfile
+        customer_id: str,
+        expected_revision: int,
+        profile: CustomerProfile,
+        details: CustomerDetails | None = None,
+        archive: Literal[True] | None = None,
     ) -> ToolReceiptResult:
         """Apply only an exact independently approved profile revision."""
         return await invoke(
             "update_customer_profile",
             ProfileChangeArguments(
-                customer_id=UUID(customer_id), expected_revision=expected_revision, profile=profile
+                customer_id=UUID(customer_id),
+                expected_revision=expected_revision,
+                profile=profile,
+                details=details,
+                archive=archive,
             ),
         )
 
     @server.tool()
     async def apply_onboarding_task(
-        customer_id: str, expected_revision: int, task: TaskValues, task_id: str | None = None
+        customer_id: str,
+        expected_revision: int,
+        task: TaskValues,
+        task_id: str | None = None,
+        archive: Literal[True] | None = None,
     ) -> ToolReceiptResult:
         """Apply only an exact independently approved task revision."""
         return await invoke(
@@ -148,6 +162,7 @@ def build_server(
                 expected_revision=expected_revision,
                 task_id=UUID(task_id) if task_id else None,
                 task=task,
+                archive=archive,
             ),
         )
 

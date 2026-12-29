@@ -46,6 +46,7 @@ export function PlanReview({
 }: PlanReviewProps) {
   const [rejectionReason, setRejectionReason] = useState("");
   const canCorrect =
+    plan.model !== "human-authored" &&
     !plan.normalized_request.change &&
     !readOnly &&
     session.can_create_runs &&
@@ -86,7 +87,13 @@ export function PlanReview({
           <li key={step.step_id}>
             <span className="plan-step-number">{index + 1}</span>
             <div className="plan-step-content">
-              <strong>{stepTitles[step.tool]}</strong>
+              <strong>
+                {"archive" in step.arguments && step.arguments.archive === true
+                  ? step.tool === "apply_onboarding_task"
+                    ? "Delete checklist task (retain audit history)"
+                    : "Delete customer (retain audit history)"
+                  : stepTitles[step.tool]}
+              </strong>
               <dl>
                 {Object.entries(step.arguments).map(([key, value]) => (
                   <div key={key}>
@@ -111,7 +118,7 @@ export function PlanReview({
         </section>
       )}
       {plan.model === "human-authored" && (
-        <p>Human-authored change proposal. No model inference was used.</p>
+        <p>Human-authored proposal. No model inference was used.</p>
       )}
       <div className="plan-binding">
         <span>

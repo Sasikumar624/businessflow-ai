@@ -1,10 +1,18 @@
 """Bounded workspace metadata and human-authored change contracts."""
 
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    field_validator,
+    model_serializer,
+)
 
 from app.agent.state import AgentRunStatus
 
@@ -50,17 +58,64 @@ class WorkspaceContext(WorkspaceModel):
     follow_up_run_id: UUID | None = None
 
 
-class ProfileChangeArguments(WorkspaceModel):
+class CustomerDetails(WorkspaceModel):
+    company_name: str = Field(min_length=2, max_length=120)
+    contact_name: str = Field(min_length=2, max_length=100)
+    contact_email: str = Field(max_length=254)
+
+    @field_validator("contact_email")
+    @classmethod
+    def synthetic_email(cls, value: str) -> str:
+        from app.schemas.planning import normalize_email
+
+        email = normalize_email(value)
+        if not email.endswith(".test"):
+            raise ValueError("Use a synthetic email ending in .test")
+        return email
+
+    @field_validator("company_name", "contact_name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        return " ".join(value.split())
+
+
+class CustomerCreate(CustomerDetails):
+    submission_id: UUID
+    profile: CustomerProfile = Field(default_factory=CustomerProfile)
+    synthetic_confirmed: Literal[True]
+    consent_confirmed: Literal[True]
+
+
+class RevisionInput(WorkspaceModel):
+    expected_revision: int = Field(ge=1)
+
+
+class ChangeArguments(WorkspaceModel):
+    @model_serializer(mode="wrap")
+    def preserve_existing_plan_hashes(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, object]:
+        result = cast(dict[str, object], handler(self))
+        for key in ("details", "archive"):
+            if result.get(key) is None:
+                result.pop(key, None)
+        return result
+
+
+class ProfileChangeArguments(ChangeArguments):
     customer_id: UUID
     expected_revision: int = Field(ge=1)
     profile: CustomerProfile
+    details: CustomerDetails | None = None
+    archive: Literal[True] | None = None
 
 
-class TaskChangeArguments(WorkspaceModel):
+class TaskChangeArguments(ChangeArguments):
     customer_id: UUID
     task_id: UUID | None = None
     expected_revision: int = Field(ge=0)
     task: TaskValues
+    archive: Literal[True] | None = None
 
 
 class TemplateInput(WorkspaceModel):
@@ -111,6 +166,7 @@ class CustomerView(WorkspaceModel):
     completed_tasks: int
     workflow_status: str
     partial_completion: bool
+    archived: bool = False
 
 
 class CustomerPage(WorkspaceModel):
@@ -124,6 +180,7 @@ class TaskView(TaskValues):
     id: UUID
     revision: int
     overdue: bool
+    archived: bool = False
 
 
 class RunView(WorkspaceModel):

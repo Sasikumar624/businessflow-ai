@@ -5,6 +5,7 @@ import Link from "next/link";
 import { api, ApiError } from "../../lib/api";
 import { StatusMessage } from "../../components/status-message";
 import type { SessionInfo } from "../../lib/types";
+import { CreateCustomer, DeleteProposal } from "../../components/customer-crud";
 import {
   ProfileEditor,
   RequestBuilder,
@@ -76,6 +77,7 @@ export default function WorkspacePage() {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("newest");
   const [progress, setProgress] = useState("all");
+  const [archived, setArchived] = useState(false);
   const [status, setStatus] = useState("");
   const [kind, setKind] = useState("all");
   const [mode, setMode] = useState("all");
@@ -249,6 +251,7 @@ export default function WorkspacePage() {
           query.set("q", search);
           query.set("sort", sort);
           query.set("progress", progress);
+          query.set("archived", String(archived));
           const page = await workspaceGet(`/customers?${query}`, (v) =>
             parsePage(v, parseCustomer),
           );
@@ -300,6 +303,7 @@ export default function WorkspacePage() {
     search,
     sort,
     progress,
+    archived,
     status,
     kind,
     mode,
@@ -667,6 +671,13 @@ export default function WorkspacePage() {
             )}
             {view === "customers" && !customerId && (
               <section className="panel">
+                {session.role === "operator" && (
+                  <CreateCustomer
+                    key={`create-${editorGeneration}`}
+                    session={session}
+                    onError={setError}
+                  />
+                )}
                 <form
                   className="workspace-filters"
                   onSubmit={(e) => {
@@ -675,6 +686,21 @@ export default function WorkspacePage() {
                     setOffset(0);
                   }}
                 >
+                  <label>
+                    Records
+                    <select
+                      value={String(archived)}
+                      onChange={(e) => {
+                        setArchived(e.target.value === "true");
+                        setOffset(0);
+                      }}
+                    >
+                      <option value="false">Active customers</option>
+                      <option value="true">
+                        Deleted customers (audit view)
+                      </option>
+                    </select>
+                  </label>
                   <label>
                     Search customers
                     <input
@@ -770,6 +796,21 @@ export default function WorkspacePage() {
                 <p>
                   {customer.contact_name} · {customer.contact_email}
                 </p>
+                {customer.archived && (
+                  <p role="status">
+                    Deleted customer · Read-only audit record.
+                  </p>
+                )}
+                {session.role === "operator" && !customer.archived && (
+                  <DeleteProposal
+                    path={`/customers/${customer.id}`}
+                    revision={customer.revision}
+                    label="customer"
+                    session={session}
+                    onCreated={created}
+                    onError={setError}
+                  />
+                )}
                 <p>
                   Workflow result:{" "}
                   <strong>{label(customer.workflow_status)}</strong>. Checklist:{" "}
@@ -805,7 +846,7 @@ export default function WorkspacePage() {
                         </div>
                       ))}
                     </dl>
-                    {session.role === "operator" && (
+                    {session.role === "operator" && !customer.archived && (
                       <ProfileEditor
                         key={`${customer.id}-${editorGeneration}`}
                         customer={customer}
@@ -857,7 +898,7 @@ export default function WorkspacePage() {
                         )}
                         <p>Due: {t.due_date ?? "No due date"}</p>
                         <p>{t.completion_note}</p>
-                        {session.role === "operator" && (
+                        {session.role === "operator" && !customer.archived && (
                           <TaskEditor
                             key={`${t.id}-${editorGeneration}`}
                             customerId={customer.id}
@@ -867,9 +908,19 @@ export default function WorkspacePage() {
                             onError={setError}
                           />
                         )}
+                        {session.role === "operator" && !customer.archived && (
+                          <DeleteProposal
+                            path={`/customers/${customer.id}/tasks/${t.id}`}
+                            revision={t.revision}
+                            label="task"
+                            session={session}
+                            onCreated={created}
+                            onError={setError}
+                          />
+                        )}
                       </article>
                     ))}
-                    {session.role === "operator" && (
+                    {session.role === "operator" && !customer.archived && (
                       <TaskEditor
                         key={`${customer.id}-new-${editorGeneration}`}
                         customerId={customer.id}

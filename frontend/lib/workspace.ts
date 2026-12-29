@@ -17,6 +17,7 @@ export interface Task {
   overdue: boolean;
 }
 export interface Customer {
+  archived?: boolean;
   id: string;
   company_name: string;
   contact_name: string;
@@ -156,6 +157,7 @@ export function parseCustomer(value: unknown): Customer {
     completed_tasks: number(r.completed_tasks),
     workflow_status: string(r.workflow_status),
     partial_completion: boolean(r.partial_completion),
+    archived: boolean(r.archived),
   };
 }
 export function parseRun(value: unknown): WorkspaceRun {
@@ -278,13 +280,14 @@ export async function workspacePost<T>(
   body: object,
   csrf: string,
   parse: (value: unknown) => T,
+  method: "POST" | "PATCH" | "DELETE" = "POST",
 ): Promise<T> {
   return parse(
     await requestJson<unknown>(
       `/api/v1/workspace${path}`,
       (_v): _v is unknown => true,
       {
-        method: "POST",
+        method,
         headers: { "X-CSRF-Token": csrf },
         body: JSON.stringify(body),
       },

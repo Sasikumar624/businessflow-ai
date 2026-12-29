@@ -74,7 +74,11 @@ async def customer_for_actor(db: AsyncSession, actor: UserSession, customer_id: 
 
 async def customer_view(db: AsyncSession, customer: Customer) -> CustomerView:
     tasks = list(
-        await db.scalars(select(OnboardingTask).where(OnboardingTask.customer_id == customer.id))
+        await db.scalars(
+            select(OnboardingTask).where(
+                OnboardingTask.customer_id == customer.id, OnboardingTask.archived.is_(False)
+            )
+        )
     )
     run = await db.scalar(
         select(Run)
@@ -91,6 +95,7 @@ async def customer_view(db: AsyncSession, customer: Customer) -> CustomerView:
         created_at=customer.created_at.isoformat(),
         profile=CustomerProfile.model_validate(customer.profile),
         revision=customer.revision,
+        archived=customer.archived,
         open_tasks=sum(t.status != "DONE" for t in tasks),
         completed_tasks=sum(t.status == "DONE" for t in tasks),
         workflow_status=run.status if run else "LEGACY",
@@ -102,6 +107,7 @@ def task_view(task: OnboardingTask) -> TaskView:
     return TaskView(
         id=task.id,
         revision=task.revision,
+        archived=task.archived,
         overdue=task.due_date is not None
         and task.due_date < datetime.now(UTC).date()
         and task.status != "DONE",

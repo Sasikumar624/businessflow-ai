@@ -16,6 +16,7 @@ import {
   workspacePost,
 } from "../lib/workspace";
 import type { SessionInfo } from "../lib/types";
+import { CustomerDetailsFields } from "./customer-crud";
 
 export function ProfileFields({
   value,
@@ -429,11 +430,16 @@ export function ProfileEditor({
   onError: (message: string) => void;
 }) {
   const [value, setValue] = useState(customer.profile);
+  const [details, setDetails] = useState({
+    company_name: customer.company_name,
+    contact_name: customer.contact_name,
+    contact_email: customer.contact_email,
+  });
   const [baseRevision, setBaseRevision] = useState(customer.revision);
   const [busy, setBusy] = useState(false);
   return (
     <details className="workspace-editor">
-      <summary>Propose a profile change</summary>
+      <summary>Edit customer and profile</summary>
       <form
         className="stack-form"
         onSubmit={async (e) => {
@@ -446,6 +452,7 @@ export function ProfileEditor({
                 customer_id: customer.id,
                 expected_revision: baseRevision,
                 profile: value,
+                details,
               },
               session.csrf_token,
               parseCreatedRun,
@@ -472,6 +479,11 @@ export function ProfileEditor({
           onChange={setValue}
           prefix="profile-update"
         />
+        <CustomerDetailsFields
+          value={details}
+          onChange={setDetails}
+          prefix="edit-customer"
+        />
         {baseRevision !== customer.revision && (
           <p role="status">
             Saved values changed. Discard this edit to load the current revision
@@ -484,6 +496,11 @@ export function ProfileEditor({
           disabled={busy}
           onClick={() => {
             setValue(customer.profile);
+            setDetails({
+              company_name: customer.company_name,
+              contact_name: customer.contact_name,
+              contact_email: customer.contact_email,
+            });
             setBaseRevision(customer.revision);
           }}
         >

@@ -257,6 +257,7 @@ class Customer(Base):
     contact_name: Mapped[str] = mapped_column(String(100), nullable=False)
     contact_email: Mapped[str] = mapped_column(String(254), nullable=False)
     profile: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False, default=dict)
+    archived: Mapped[bool] = mapped_column(nullable=False, default=False, server_default="false")
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

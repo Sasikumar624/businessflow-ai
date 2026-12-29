@@ -65,6 +65,7 @@ def test_workspace_migration_preserves_legacy_rows_and_repeats_safely(legacy: bo
         with temporary_engine.connect() as connection:
             customers = Table("customers", MetaData(), autoload_with=connection)
             assert "profile" in customers.c and "revision" in customers.c
+            assert "archived" in customers.c
             if legacy:
                 row = (
                     connection.execute(select(customers).where(customers.c.id == customer_id))
@@ -73,6 +74,7 @@ def test_workspace_migration_preserves_legacy_rows_and_repeats_safely(legacy: bo
                 )
                 assert row["scope_id"] == scope_id and row["company_name"] == "Legacy Synthetic"
                 assert row["profile"] == {} and row["revision"] == 1
+                assert row["archived"] is False
             for name in (
                 "onboarding_tasks",
                 "onboarding_templates",

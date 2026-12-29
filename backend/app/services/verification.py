@@ -33,6 +33,7 @@ from app.schemas.planning import (
 )
 from app.schemas.workspace import ProfileChangeArguments, TaskChangeArguments
 from app.services.policy import validate_plan_semantics
+from app.services.workspace_effects import customer_state
 from app.services.workspace_verification import current_revision_matches
 
 EXPECTED_TABLES = {
@@ -285,7 +286,17 @@ async def _all_effects_match(
                 return False
             if customer.revision < step.arguments.expected_revision + 1 or (
                 customer.revision == step.arguments.expected_revision + 1
-                and customer.profile != step.arguments.profile.model_dump(mode="json")
+                and (
+                    customer.profile != step.arguments.profile.model_dump(mode="json")
+                    or customer.archived is not (step.arguments.archive is True)
+                    or (
+                        step.arguments.details is not None
+                        and any(
+                            getattr(customer, key) != value
+                            for key, value in step.arguments.details.model_dump().items()
+                        )
+                    )
+                )
             ):
                 return False
             if (
@@ -297,6 +308,20 @@ async def _all_effects_match(
                     scope_id=customer.scope_id,
                     revision=customer.revision,
                     values=customer.profile,
+                    state=customer_state(customer),
+                )
+            ):
+                return False
+            if (
+                customer.revision == step.arguments.expected_revision + 1
+                and not await current_revision_matches(
+                    session,
+                    table="customers",
+                    record_id=customer.id,
+                    scope_id=customer.scope_id,
+                    revision=customer.revision,
+                    values=customer.profile,
+                    state=customer_state(customer),
                 )
             ):
                 return False
@@ -320,7 +345,9 @@ async def _all_effects_match(
                 values = TaskValues.model_validate(
                     {key: getattr(task, key) for key in TaskValues.model_fields}
                 )
-                if values != step.arguments.task:
+                if values != step.arguments.task or task.archived is not (
+                    step.arguments.archive is True
+                ):
                     return False
             if task.revision > step.arguments.expected_revision + 1:
                 from app.schemas.workspace import TaskValues
@@ -335,6 +362,7 @@ async def _all_effects_match(
                     scope_id=task.scope_id,
                     revision=task.revision,
                     values=current_values,
+                    state={"archived": task.archived},
                 ):
                     return False
             continue
@@ -358,6 +386,7 @@ async def _all_effects_match(
                     scope_id=customer.scope_id,
                     revision=customer.revision,
                     values=customer.profile,
+                    state=customer_state(customer),
                 ):
                     return False
                 task_ids = receipt.effect_metadata.get("initial_task_ids")
@@ -395,6 +424,7 @@ async def _all_effects_match(
                         scope_id=initial_task.scope_id,
                         revision=initial_task.revision,
                         values=current_values,
+                        state={"archived": initial_task.archived},
                     ):
                         return False
             args_customer = step.arguments
@@ -407,9 +437,25 @@ async def _all_effects_match(
                     .join(Run, Run.session_id == UserSession.id)
                     .where(Run.id == run_id)
                 )
-                or customer.company_name != args_customer.company_name
-                or customer.contact_name != args_customer.contact_name
-                or customer.contact_email != args_customer.contact_email
+                or (
+                    customer.revision == 1
+                    and (
+                        customer.company_name != args_customer.company_name
+                        or customer.contact_name != args_customer.contact_name
+                        or customer.contact_email != args_customer.contact_email
+                        or customer.archived
+                    )
+                )
+            ):
+                return False
+            if customer.revision > 1 and not await current_revision_matches(
+                session,
+                table="customers",
+                record_id=customer.id,
+                scope_id=customer.scope_id,
+                revision=customer.revision,
+                values=customer.profile,
+                state=customer_state(customer),
             ):
                 return False
         elif step.step_id == "upsert_crm":
@@ -430,8 +476,20 @@ async def _all_effects_match(
                     .join(Run, Run.session_id == UserSession.id)
                     .where(Run.id == run_id)
                 )
-                or customer.contact_email != args_crm.contact_email
                 or crm.fields.get("contact_email") != args_crm.contact_email
+            ):
+                return False
+            if (
+                customer.contact_email != args_crm.contact_email
+                and not await current_revision_matches(
+                    session,
+                    table="customers",
+                    record_id=customer.id,
+                    scope_id=customer.scope_id,
+                    revision=customer.revision,
+                    values=customer.profile,
+                    state=customer_state(customer),
+                )
             ):
                 return False
         else:

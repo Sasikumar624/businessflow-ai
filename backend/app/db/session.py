@@ -13,7 +13,7 @@ from app.db import (
     workspace_models,  # noqa: F401 - register workspace tables
 )
 
-EXPECTED_SCHEMA_REVISION = "0006_customer_workspace"
+EXPECTED_SCHEMA_REVISION = "0007_customer_crud"
 logger = logging.getLogger(__name__)
 
 

@@ -22,6 +22,7 @@ async def current_revision_matches(
     scope_id: UUID,
     revision: int,
     values: dict[str, object],
+    state: dict[str, object] | None = None,
 ) -> bool:
     receipts = await db.scalars(
         select(ToolReceipt)
@@ -93,6 +94,21 @@ async def current_revision_matches(
             and args.expected_revision + 1 == revision
             and args.profile.model_dump(mode="json") == values
         ):
+            if state is not None:
+                expected = {
+                    "company_name": normalized.company_name,
+                    "contact_name": normalized.contact_name,
+                    "contact_email": normalized.contact_email,
+                    "profile": values,
+                    "archived": args.archive is True,
+                }
+                if args.details:
+                    expected.update(args.details.model_dump())
+                if (
+                    state != expected
+                    or receipt.effect_metadata.get("customer", expected) != expected
+                ):
+                    continue
             return True
         if (
             isinstance(args, TaskChangeArguments)
@@ -101,5 +117,7 @@ async def current_revision_matches(
             and args.expected_revision + 1 == revision
             and args.task.model_dump(mode="json") == values
         ):
+            if state is not None and (state.get("archived") is not (args.archive is True)):
+                continue
             return True
     return False

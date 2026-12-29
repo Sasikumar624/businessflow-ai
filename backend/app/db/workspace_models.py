@@ -37,6 +37,7 @@ class OnboardingTask(Base):
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="TODO")
     completion_note: Mapped[str] = mapped_column(Text, default="")
+    archived: Mapped[bool] = mapped_column(nullable=False, default=False, server_default="false")
     revision: Mapped[int] = mapped_column(Integer, default=1)
 
 

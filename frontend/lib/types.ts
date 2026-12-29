@@ -169,6 +169,12 @@ export type PlanStep =
         customer_id: string;
         expected_revision: number;
         profile: Record<string, unknown>;
+        details?: {
+          company_name: string;
+          contact_name: string;
+          contact_email: string;
+        };
+        archive?: true;
       };
     }
   | {
@@ -179,6 +185,7 @@ export type PlanStep =
         expected_revision: number;
         task_id: string | null;
         task: Record<string, unknown>;
+        archive?: true;
       };
     };
 

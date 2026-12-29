@@ -13,11 +13,13 @@ from app.core.errors import ApiError
 from app.db.session import get_db_session
 from app.schemas.workspace import (
     CsvInput,
+    CustomerCreate,
     CustomerPage,
     CustomerView,
     ImportView,
     PlanningResult,
     ProfileChangeArguments,
+    RevisionInput,
     RowCorrection,
     RowPlanning,
     RunPage,
@@ -56,6 +58,7 @@ async def customers(
     end: date | None = None,
     limit: Limit = 25,
     offset: Offset = 0,
+    archived: bool = False,
 ) -> CustomerPage:
     return await queries.customers(
         actor=auth.session,
@@ -67,7 +70,16 @@ async def customers(
         end=end,
         limit=limit,
         offset=offset,
+        archived=archived,
     )
+
+
+@router.post("/customers", response_model=PlanningResult, status_code=201)
+async def create_customer(
+    payload: CustomerCreate, request: Request, auth: Auth, db: Db
+) -> PlanningResult:
+    operator(auth, request)
+    return await operations.create_customer_proposal(payload=payload, actor=auth.session, db=db)
 
 
 @router.get("/customers/{customer_id}", response_model=CustomerView)
@@ -179,12 +191,33 @@ async def correction(
 
 
 @router.post("/customers/{customer_id}/profile-changes", response_model=PlanningResult)
+@router.patch("/customers/{customer_id}", response_model=PlanningResult)
 async def profile_change(
     customer_id: UUID, payload: ProfileChangeArguments, request: Request, auth: Auth, db: Db
 ) -> PlanningResult:
     operator(auth, request)
     return await operations.profile_change(
         customer_id=customer_id, payload=payload, actor=auth.session, db=db
+    )
+
+
+@router.delete("/customers/{customer_id}", response_model=PlanningResult)
+async def delete_customer(
+    customer_id: UUID, payload: RevisionInput, request: Request, auth: Auth, db: Db
+) -> PlanningResult:
+    operator(auth, request)
+    return await operations.delete_customer(
+        customer_id, payload.expected_revision, auth.session, db
+    )
+
+
+@router.delete("/customers/{customer_id}/tasks/{task_id}", response_model=PlanningResult)
+async def delete_task(
+    customer_id: UUID, task_id: UUID, payload: RevisionInput, request: Request, auth: Auth, db: Db
+) -> PlanningResult:
+    operator(auth, request)
+    return await operations.delete_task(
+        customer_id, task_id, payload.expected_revision, auth.session, db
     )
 
 
