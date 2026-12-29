@@ -5,7 +5,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
 COPY backend/app/fixtures/acme_onboarding.json backend/app/fixtures/northstar_onboarding.json /build/backend/app/fixtures/
-ENV NEXT_PUBLIC_API_BASE_URL="http://127.0.0.1:3000"
+ENV NEXT_PUBLIC_API_BASE_URL=""
 RUN npm run build
 
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS python-build
@@ -18,8 +18,8 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     APP_ENV=production \
-    LLM_MODE=live \
-    LLM_LIVE_ENABLED=true
+    LLM_MODE=replay \
+    LLM_LIVE_ENABLED=false
 
 WORKDIR /app/backend
 

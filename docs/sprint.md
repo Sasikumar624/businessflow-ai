@@ -1,5 +1,14 @@
 # BusinessFlow AI — Sprint Progress
 
+### Owner-requested container CI default repair — 2026-12-29
+
+- Scope: repair the reported container smoke failure within the active D9.3 hosting work. Starting `git status --short` showed no tracked or untracked changes (with existing permission warnings for old temporary directories). Read the complete approved guide and inspected the workflow, Dockerfile and settings validator.
+- Cause: the runtime image selected live mode and enabled inference without a provider key. `Settings()` correctly rejected that configuration before the smoke assertions could run. Workflow-level environment values are not automatically injected into `docker run`.
+- Changed `Dockerfile` to default to `LLM_MODE=replay` and `LLM_LIVE_ENABLED=false`, and restored the empty frontend API base URL for same-origin hosting. Kept the fail-closed live-mode validator and existing image smoke assertions intact. No provider key, dependency, application logic, business data, billing, deployment, commit or push change.
+- Verification: a local Python check asserted the Dockerfile replay/live-off and empty API URL defaults, then instantiated `Settings(_env_file=None)` in a child process with production/replay/live-off and an empty provider key; all assertions passed, exit 0. `git diff --check` passed, exit 0. The existing CI container test remains the regression check; no duplicate test was added for this configuration-only fix.
+- Container verification BLOCKED: `docker version --format '{{.Server.Version}}'` could not reach the Docker Desktop Linux engine. `docker build --tag businessflow-ai:ci .` first failed on sandbox access to the Docker build lock; the permitted outside-sandbox rerun also could not reach the stopped Linux engine. No rebuilt image, container smoke pass or remote CI success is claimed. Start Docker Desktop, rebuild the image, and rerun the existing CI smoke command. D9.3 and overall release remain IN_PROGRESS.
+- Suggested commit: `fix: restore safe replay defaults in container image`.
+
 - Baseline: `businessai-agent.md` v1.4
 - Active day: 9
 - Next ticket: D9.3 hosting handoff and verification (IN_PROGRESS)
